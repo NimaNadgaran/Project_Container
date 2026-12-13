@@ -1,8 +1,21 @@
 node_modules/
-data/
 *.sqlite
 *.sqlite-shm
 *.sqlite-wal
 .env
 .env.*
 !.env.example
+
+# Runtime files and uploaded project contents
+data/*
+!data/blender_files/
+data/blender_files/*
+!data/blender_files/container/
+
+# Blender's automatic backup files
+data/blender_files/container/*.blend1
+
+# Local logs and operating system files
+*.log
+.DS_Store
+Thumbs.db
