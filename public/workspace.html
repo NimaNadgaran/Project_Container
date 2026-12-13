@@ -12,7 +12,8 @@
   <link rel="stylesheet" href="/styles.css?v=liquid-glass-3">
   <script src="/app.js?v=workspace-2" defer></script>
 </head>
-<body>
+<body class="workspace-body">
+  <video class="landing-background-video" autoplay muted loop playsinline preload="auto" poster="/glass_middle1.png" aria-hidden="true"><source src="/glass_middle1.webm" type="video/webm"></video>
   <svg class="glass-filter-defs" aria-hidden="true" focusable="false"><filter id="liquid-glass" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.008 0.012" numOctaves="2" seed="7" result="noise"/><feGaussianBlur in="noise" stdDeviation="2" result="softNoise"/><feDisplacementMap in="SourceGraphic" in2="softNoise" scale="38" xChannelSelector="R" yChannelSelector="G"/></filter></svg>
   <div id="landing-view" class="landing-page" hidden>
     <header class="landing-nav">

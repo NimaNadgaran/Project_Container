@@ -691,10 +691,10 @@ body::after { background: radial-gradient(ellipse at 52% 45%, rgba(6,11,23,0), r
 
 /* Play the source scene animation at its native square aspect ratio. */
 body.landing-body::before{z-index:-3;background-size:cover;filter:blur(30px) brightness(.42);opacity:.72;animation:none;transform:none}
-body.landing-body .landing-background-video{position:fixed;z-index:-2;inset:0;width:100%;height:100%;object-fit:contain;object-position:center;pointer-events:none;background:transparent}
+body.landing-body .landing-background-video, body.workspace-body .landing-background-video{position:fixed;z-index:-2;inset:0;width:100%;height:100%;object-fit:contain;object-position:center;pointer-events:none;background:transparent}
 
 /* Match the letterbox and the render's black background so the video edge disappears. */
-body.landing-body{background:#010306!important}
-body.landing-body::before{z-index:-3;inset:0;background:#010306!important;background-image:none!important;filter:none;opacity:1;animation:none;transform:none}
-body.landing-body::after{background:none!important}
-body.landing-body .landing-background-video{mix-blend-mode:lighten}
+body.landing-body, body.workspace-body{background:#010306!important}
+body.landing-body::before, body.workspace-body::before{z-index:-3;inset:0;background:#010306!important;background-image:none!important;filter:none;opacity:1;animation:none;transform:none}
+body.landing-body::after, body.workspace-body::after{background:none!important}
+body.landing-body .landing-background-video, body.workspace-body .landing-background-video{mix-blend-mode:lighten}
