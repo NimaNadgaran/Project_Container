@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f8faf9">
+  <meta name="description" content="A calm, private home for every project file, stage, and idea.">
+  <title>Project Container — your work, together</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css?v=liquid-glass-3">
+  <script src="/app.js?v=workspace-2" defer></script>
+</head>
+<body>
+  <svg class="glass-filter-defs" aria-hidden="true" focusable="false"><filter id="liquid-glass" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.008 0.012" numOctaves="2" seed="7" result="noise"/><feGaussianBlur in="noise" stdDeviation="2" result="softNoise"/><feDisplacementMap in="SourceGraphic" in2="softNoise" scale="38" xChannelSelector="R" yChannelSelector="G"/></filter></svg>
+  <div id="landing-view" class="landing-page" hidden>
+    <header class="landing-nav">
+      <a class="brand brand-light" href="/" aria-label="Project Container home"><span class="brand-mark"><i></i><i></i><i></i></span><span>container<span class="brand-period">.</span></span></a>
+      <nav aria-label="Account access"><button class="button button-glass" data-show-auth="login">Sign in / Sign up</button></nav>
+    </header>
+    <main class="landing-main">
+      <section class="landing-hero glass-panel">
+        <div class="landing-copy"><div class="eyebrow eyebrow-light"><span class="eyebrow-dot"></span> YOUR WORK, IN ITS ELEMENT</div><h1>Space for every<br><em>next idea.</em></h1><p>A private home for your projects, files, and every version in between. Keep everything together and pick up exactly where you left off.</p><div class="landing-actions"><button class="button button-primary" data-show-auth="signup">Create your workspace <span>→</span></button><button class="button button-glass" data-show-auth="login">Sign in</button></div><div class="landing-proof"><span class="proof-check">✓</span> Private by default <span class="proof-separator">·</span> Resumable uploads <span class="proof-separator">·</span> Work in stages</div></div>
+        <div class="landing-orbit" aria-hidden="true"><div class="landing-orbit-ring ring-a"></div><div class="landing-orbit-ring ring-b"></div><div class="landing-glass-object"><span class="glass-orb"></span><span class="glass-orb orb-small"></span><span class="glass-orb orb-small orb-third"></span></div><div class="landing-float float-files"><span>◫</span> Project files</div><div class="landing-float float-stage"><span>◈</span> Independent stages</div></div>
+      </section>
+      <section class="landing-features" id="features"><article class="feature-glass glass-panel"><span class="feature-icon">◫</span><h2>Everything in one place</h2><p>Keep full project folders organized and easy to browse.</p></article><article class="feature-glass glass-panel"><span class="feature-icon">◈</span><h2>Every version has room</h2><p>Build with independent stages that preserve their own files.</p></article><article class="feature-glass glass-panel"><span class="feature-icon">↗</span><h2>Share when you’re ready</h2><p>Invite collaborators with clear, changeable access.</p></article></section>
+      <section class="landing-bottom glass-panel" id="how-it-works"><span class="landing-bottom-glow"></span><div><div class="page-kicker">A CALMER WAY TO KEEP BUILDING</div><h2>Start with a little more room.</h2><p>Create a private workspace in moments. Bring your files along whenever you’re ready.</p></div><button class="button button-primary" data-show-auth="signup">Get started <span>→</span></button></section>
+    </main>
+    <footer class="landing-footer"><span>container<span class="brand-period">.</span></span><span>PRIVATE BY DEFAULT · BUILT TO KEEP UP</span></footer>
+  </div>
+  <div id="auth-view" class="auth-page" hidden>
+    <div class="auth-aside">
+      <a class="brand brand-light" href="/" aria-label="Project Container home"><span class="brand-mark"><i></i><i></i><i></i></span><span>container<span class="brand-period">.</span></span></a>
+      <div class="auth-aside-content">
+        <div class="eyebrow eyebrow-light"><span class="eyebrow-dot"></span> YOUR WORKSPACE, IN GOOD HANDS</div>
+        <h1>Every project has a place to <em>grow.</em></h1>
+        <p>Keep files, ideas, and every new direction together. Pick up right where you left off.</p>
+        <div class="orbit-scene" aria-hidden="true">
+          <div class="orbit orbit-one"></div><div class="orbit orbit-two"></div><div class="orbit orbit-three"></div>
+          <div class="orbit-core"><span class="brand-mark"><i></i><i></i><i></i></span></div>
+          <div class="orbit-node node-image"><span>▧</span></div><div class="orbit-node node-code"><span>⌘</span></div><div class="orbit-node node-audio"><span>♫</span></div>
+          <div class="orbit-label label-one"><span class="tiny-dot mint"></span> project files</div>
+          <div class="orbit-label label-two"><span class="tiny-dot gold"></span> independent stages</div>
+        </div>
+      </div>
+      <div class="auth-aside-foot"><span>PRIVATE BY DEFAULT</span><span class="foot-line"></span><span>BUILT TO KEEP UP</span></div>
+    </div>
+    <main class="auth-main">
+      <div class="auth-mobile-brand"><a class="brand" href="/"><span class="brand-mark"><i></i><i></i><i></i></span><span>container<span class="brand-period">.</span></span></a></div>
+      <div class="auth-card-wrap">
+        <div class="auth-card">
+          <div class="auth-heading"><div class="eyebrow"><span class="eyebrow-dot"></span> YOUR PROJECT HOME</div><h2 id="auth-title">Welcome back</h2><p id="auth-subtitle">Sign in to pick up where you left off.</p></div>
+          <div class="auth-tabs" role="tablist" aria-label="Account access"><button class="auth-tab active" data-auth-tab="login" role="tab" aria-selected="true">Sign in</button><button class="auth-tab" data-auth-tab="signup" role="tab" aria-selected="false">Create account</button></div>
+          <form id="auth-form" novalidate>
+            <div id="signup-fields" hidden>
+              <label class="field-label" for="auth-name">Your name</label><div class="field-wrap"><span class="field-icon">◉</span><input id="auth-name" name="name" autocomplete="name" placeholder="How should we call you?"></div>
+              <label class="field-label" for="auth-user-id">Your unique ID</label><div class="field-wrap"><span class="field-icon">@</span><input id="auth-user-id" name="userId" autocomplete="username" placeholder="e.g. alexmorgan" maxlength="24"></div><span class="field-hint">People can use this ID to share projects with you.</span>
+            </div>
+            <label id="auth-identifier-label" class="field-label" for="auth-email">Email address or admin username</label><div class="field-wrap"><span class="field-icon">✉</span><input id="auth-email" name="email" type="text" autocomplete="username" placeholder="you@example.com or username" required></div>
+            <label class="field-label" for="auth-password">Password</label><div class="field-wrap"><span class="field-icon">⌑</span><input id="auth-password" name="password" type="password" autocomplete="current-password" placeholder="At least 10 characters" required><button class="password-toggle" type="button" aria-label="Show password">Show</button></div>
+            <div id="auth-message" class="form-message" role="alert" hidden></div>
+            <button id="auth-submit" class="button button-primary button-wide" type="submit"><span>Sign in</span><span class="button-arrow">→</span></button>
+          </form>
+          <p class="auth-note"><span class="lock-mark">◈</span> Your files are private and only shared by you.</p>
+        </div>
+        <div class="auth-bottom-note">A little more room for what you’re building.</div>
+      </div>
+    </main>
+  </div>
+
+  <div id="app-view" class="app-shell" hidden>
+    <aside class="sidebar">
+      <a class="brand sidebar-brand" href="#dashboard" aria-label="Container dashboard"><span class="brand-mark"><i></i><i></i><i></i></span><span>container<span class="brand-period">.</span></span></a>
+      <div class="workspace-switch"><span class="workspace-avatar">C</span><span class="workspace-copy"><strong>My workspace</strong><small>Personal space</small></span><span class="switch-caret">⌄</span></div>
+      <div class="side-label">WORKSPACE</div>
+      <nav class="side-nav" aria-label="Main navigation">
+        <button class="nav-item active" data-page="dashboard"><span class="nav-icon">▦</span>Overview</button>
+        <button class="nav-item" data-page="projects"><span class="nav-icon">▣</span>My projects<span class="nav-count" id="owned-count">0</span></button>
+        <button class="nav-item" data-page="shared"><span class="nav-icon">⇄</span>Shared with me</button>
+        <button class="nav-item mobile-account" data-page="account"><span class="nav-icon">◉</span>Account</button>
+      </nav>
+      <div class="side-label side-label-row">RECENT<span class="tiny-plus">⌕</span></div>
+      <div id="sidebar-recent" class="sidebar-recent"><div class="sidebar-empty">Your recent projects<br>will show up here.</div></div>
+      <div class="sidebar-bottom">
+        <div class="storage-card"><div class="storage-icon">◫</div><div class="storage-top"><span>Storage</span><strong id="storage-label">0 B <small>used</small></strong></div><div class="storage-track"><span id="storage-meter"></span></div><div class="storage-foot"><span>Largest project</span><span>100 GiB</span></div></div>
+        <button class="account-button" data-page="account"><span class="user-avatar" id="sidebar-avatar">U</span><span class="account-copy"><strong id="sidebar-name">Your account</strong><small id="sidebar-user-id">@your-id</small></span><span class="account-more">···</span></button>
+      </div>
+    </aside>
+    <main class="main-area">
+      <header class="topbar"><div class="topbar-context"><span class="context-kicker" id="topbar-kicker">YOUR WORKSPACE</span><span class="context-separator">/</span><span id="topbar-title">Overview</span></div><div class="topbar-actions"><button class="icon-button" id="help-button" title="About this workspace" aria-label="About this workspace">?</button><span class="topbar-divider"></span><button class="topbar-user" data-page="account"><span class="user-avatar small" id="topbar-avatar">U</span><span id="topbar-user-name">Account</span><span class="switch-caret">⌄</span></button></div></header>
+      <div id="view-content" class="view-content"></div>
+    </main>
+  </div>
+  <div id="boot-view" class="boot-screen"><a class="brand" href="/"><span class="brand-mark"><i></i><i></i><i></i></span><span>container<span class="brand-period">.</span></span></a><span class="spinner"></span><p>Opening your workspace…</p></div>
+  <div id="modal-root"></div>
+  <div id="toast-root" class="toast-root" aria-live="polite"></div>
+</body>
+</html>

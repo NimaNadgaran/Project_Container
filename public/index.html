@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#070b16">
+  <meta name="description" content="A private workspace for projects, files, and every stage of your work.">
+  <title>Project Container — your work, together</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/styles.css?v=liquid-glass-3">
+</head>
+<body>
+  <svg class="glass-filter-defs" aria-hidden="true" focusable="false"><filter id="liquid-glass" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB"><feTurbulence type="fractalNoise" baseFrequency="0.008 0.012" numOctaves="2" seed="7" result="noise"/><feGaussianBlur in="noise" stdDeviation="2" result="softNoise"/><feDisplacementMap in="SourceGraphic" in2="softNoise" scale="38" xChannelSelector="R" yChannelSelector="G"/></filter></svg>
+  <div class="landing-page">
+    <header class="landing-nav">
+      <a class="brand brand-light" href="/" aria-label="Project Container home"><span class="brand-mark"><i></i><i></i><i></i></span><span>container<span class="brand-period">.</span></span></a>
+      <nav class="landing-account" aria-label="Account access"><a class="button button-glass" href="/workspace.html?auth=login">Log in</a><a class="button button-primary" href="/workspace.html?auth=signup">Sign up</a></nav>
+    </header>
+    <main class="landing-main">
+      <section class="landing-hero glass-panel">
+        <div class="landing-copy"><div class="eyebrow eyebrow-light"><span class="eyebrow-dot"></span> A PRIVATE PROJECT WORKSPACE</div><h1>All your work,<br><em>in one place.</em></h1><p>Project Container keeps your project files, folders, and stages organized in a private workspace. Browse files online, continue where you left off, and share a project when you are ready.</p><div class="landing-proof"><span class="proof-check">&#10003;</span> Private by default <span class="proof-separator">&middot;</span> Resumable uploads <span class="proof-separator">&middot;</span> Independent stages</div></div>
+        <div class="landing-orbit" aria-hidden="true"><div class="landing-orbit-ring ring-a"></div><div class="landing-orbit-ring ring-b"></div><div class="landing-glass-object"><span class="glass-orb"></span><span class="glass-orb orb-small"></span><span class="glass-orb orb-small orb-third"></span></div><div class="landing-float float-files"><span>&#9635;</span> Project files</div><div class="landing-float float-stage"><span>&#9672;</span> Separate stages</div></div>
+      </section>
+      <section class="landing-features" aria-label="About Project Container"><article class="feature-glass glass-panel"><span class="feature-icon">&#9635;</span><h2>Project files</h2><p>Browse folders and preview common files in your workspace.</p></article><article class="feature-glass glass-panel"><span class="feature-icon">&#9672;</span><h2>Independent stages</h2><p>Keep each version's files in its own organized space.</p></article><article class="feature-glass glass-panel"><span class="feature-icon">&#8599;</span><h2>Private sharing</h2><p>Choose who can access your projects and manage that access.</p></article></section>
+    </main>
+    <footer class="landing-footer"><span>container<span class="brand-period">.</span></span><span>PRIVATE BY DEFAULT <span aria-hidden="true">&middot;</span> BUILT TO KEEP UP</span></footer>
+  </div>
+</body>
+</html>
