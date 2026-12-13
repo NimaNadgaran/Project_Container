@@ -556,6 +556,47 @@ body::after { position: fixed; z-index: -1; inset: 0; background: radial-gradien
 .landing-actions, .landing-bottom { display: none !important; }
 .landing-account { gap: 10px; }
 .landing-account a { display: inline-flex !important; }
+
+/* Keep the landing composition compact so the animated Blender scene stays visible. */
+.landing-hero {
+  min-height: 300px;
+  padding: clamp(20px, 3vw, 34px);
+  background: linear-gradient(120deg, rgba(12,20,38,.16), rgba(22,27,48,.055)) !important;
+}
+.landing-copy h1 {
+  margin: 15px 0 10px;
+  font-size: clamp(34px, 4.2vw, 54px);
+  line-height: 1.02;
+  letter-spacing: -2.8px;
+}
+.landing-copy > p { max-width: 410px; font-size: 13px; line-height: 1.65; }
+.landing-proof { margin-top: 17px; gap: 7px; font-size: 9px; }
+.landing-orbit { min-height: 210px; }
+.landing-orbit-ring { width: min(20vw, 205px); }
+.ring-b { width: min(15vw, 155px); }
+.landing-glass-object { width: 84px; height: 84px; border-radius: 25px; }
+.glass-orb { width: 44px; height: 44px; }
+.orb-small { top: 12px; right: 12px; width: 18px; height: 18px; }
+.orb-third { bottom: 12px; left: 12px; width: 13px; height: 13px; }
+.landing-float { padding: 7px 9px; font-size: 8px; }
+.landing-float span { font-size: 12px; }
+.feature-glass { min-height: 94px; padding: 13px; background-color: rgba(15,23,42,.16) !important; }
+.feature-icon { width: 24px; height: 24px; font-size: 12px; }
+.feature-glass h2 { margin-top: 7px; font-size: 12px; }
+.feature-glass p { font-size: 10px; line-height: 1.5; }
+.landing-nav { background: rgba(12,20,38,.16); }
+.landing-hero::after { opacity: .5; }
+@media (max-width: 760px) {
+  .landing-hero { min-height: auto; padding: 22px 18px 10px; }
+  .landing-copy h1 { font-size: clamp(33px, 9vw, 45px); letter-spacing: -2.2px; }
+  .landing-copy > p { font-size: 12px; }
+  .landing-orbit { min-height: 145px; }
+  .landing-orbit-ring { width: 155px; }
+  .ring-b { width: 120px; }
+  .landing-glass-object { width: 68px; height: 68px; border-radius: 21px; }
+  .glass-orb { width: 36px; height: 36px; }
+  .feature-glass { min-height: 78px; padding: 11px; }
+}
 .landing-nav { padding: 10px 14px; border: 1px solid rgba(224,238,255,.17); border-radius: 16px; background: rgba(12,20,38,.24); backdrop-filter: blur(14px) saturate(150%); }
 .landing-footer { padding: 14px 4px 4px; border-top: 1px solid rgba(224,238,255,.16); }
 body::before { background-size: max(112vw, 122vh) auto; animation: glass-drift 28s ease-in-out infinite; }
@@ -604,3 +645,56 @@ body::after { background: radial-gradient(ellipse at 52% 45%, rgba(6,11,23,.03),
 .glass-panel, .project-card, .settings-card, .modal-card, .landing-float { position: relative; isolation: isolate; }
 .glass-panel::before, .project-card::before, .settings-card::before, .modal-card::before, .landing-float::before { position: absolute; z-index: -1; inset: 0; border-radius: inherit; background: linear-gradient(135deg, rgba(255,255,255,.2), rgba(255,255,255,.03) 38%, rgba(160,200,255,.04) 70%, rgba(255,255,255,.13)); content: ''; pointer-events: none; }
 .landing-account a { display: inline-flex !important; }
+
+/* Compact landing composition keeps the animated Blender background visible. */
+.landing-hero{min-height:300px;padding:clamp(20px,3vw,34px);background:linear-gradient(120deg,rgba(12,20,38,.16),rgba(22,27,48,.055))!important}
+.landing-copy h1{margin:15px 0 10px;font-size:clamp(34px,4.2vw,54px);line-height:1.02;letter-spacing:-2.8px}
+.landing-copy>p{max-width:410px;font-size:13px;line-height:1.65}.landing-proof{margin-top:17px;gap:7px;font-size:9px}
+.landing-orbit{min-height:210px}.landing-orbit-ring{width:min(20vw,205px)}.ring-b{width:min(15vw,155px)}
+.landing-glass-object{width:84px;height:84px;border-radius:25px}.glass-orb{width:44px;height:44px}
+.orb-small{top:12px;right:12px;width:18px;height:18px}.orb-third{bottom:12px;left:12px;width:13px;height:13px}
+.landing-float{padding:7px 9px;font-size:8px}.landing-float span{font-size:12px}
+.feature-glass{min-height:94px;padding:13px;background-color:rgba(15,23,42,.16)!important}.feature-icon{width:24px;height:24px;font-size:12px}
+.feature-glass h2{margin-top:7px;font-size:12px}.feature-glass p{font-size:10px;line-height:1.5}.landing-nav{background:rgba(12,20,38,.16)}.landing-hero::after{opacity:.5}
+@media(max-width:760px){.landing-hero{min-height:auto;padding:22px 18px 10px}.landing-copy h1{font-size:clamp(33px,9vw,45px);letter-spacing:-2.2px}.landing-copy>p{font-size:12px}.landing-orbit{min-height:145px}.landing-orbit-ring{width:155px}.ring-b{width:120px}.landing-glass-object{width:68px;height:68px;border-radius:21px}.glass-orb{width:36px;height:36px}.feature-glass{min-height:78px;padding:11px}}
+/* Reveal the center of the Blender render through the landing content. */
+body::after { background: radial-gradient(ellipse at 52% 45%, rgba(6,11,23,0), rgba(6,10,21,.1) 76%, rgba(5,8,18,.24)), linear-gradient(145deg, rgba(8,14,30,.08), rgba(13,11,26,.1)); }
+.landing-hero { background: rgba(12,20,38,.035) !important; backdrop-filter: blur(3px) saturate(145%); -webkit-backdrop-filter: blur(3px) saturate(145%); }
+.landing-hero::after { opacity: .12; }
+.landing-copy h1 { text-shadow: 0 2px 20px rgba(2,7,18,.62); }
+.landing-float, .feature-glass { background-color: rgba(15,23,42,.1) !important; }
+
+/* Let the Blender scene lead; landing text begins below the first viewport. */
+.landing-page{width:100%;max-width:none;margin:0;padding:0 clamp(18px,5vw,76px) 24px}
+.landing-scene{height:100vh;height:100svh;min-height:540px;margin:0 calc(clamp(18px,5vw,76px)*-1);pointer-events:none}
+.landing-nav,.landing-main,.landing-footer{width:min(100%,1180px);margin-left:auto;margin-right:auto}
+.landing-nav{margin-top:20px}
+.landing-main{margin-top:clamp(30px,6vh,72px)}
+.landing-hero{min-height:360px;grid-template-columns:minmax(0,1fr) minmax(250px,.72fr);gap:clamp(24px,7vw,100px);padding:clamp(24px,4vw,54px);overflow:visible;background:transparent!important;border-color:transparent!important;box-shadow:none!important;backdrop-filter:none!important;-webkit-backdrop-filter:none!important}
+.landing-hero::after{display:none}
+.landing-copy{max-width:580px;justify-self:start}
+.landing-copy h1{font-size:clamp(52px,7.4vw,96px);line-height:.98;letter-spacing:-5px;color:rgba(239,247,255,.9);text-shadow:0 4px 30px rgba(175,211,255,.25)}
+.landing-copy h1 em{color:transparent;background:linear-gradient(115deg,#fff 5%,#c7e7ff 38%,#a7b8f5 62%,#fff 85%);background-clip:text;-webkit-background-clip:text;text-shadow:0 0 36px rgba(164,201,255,.32)}
+.landing-copy>p{max-width:430px}
+.landing-orbit{min-height:250px;align-self:center}
+.landing-features{margin-top:30px}
+.landing-footer{margin-top:46px}
+@media(max-width:760px){
+ .landing-page{padding:0 15px 20px}
+ .landing-scene{min-height:500px;margin:0 -15px}
+ .landing-nav{margin-top:16px}
+ .landing-hero{grid-template-columns:1fr;gap:0;padding:24px 8px 8px}
+ .landing-copy h1{font-size:clamp(44px,12vw,64px);letter-spacing:-3px}
+ .landing-orbit{min-height:170px}
+ .landing-features{margin-top:12px}
+}
+
+/* Play the source scene animation at its native square aspect ratio. */
+body.landing-body::before{z-index:-3;background-size:cover;filter:blur(30px) brightness(.42);opacity:.72;animation:none;transform:none}
+body.landing-body .landing-background-video{position:fixed;z-index:-2;inset:0;width:100%;height:100%;object-fit:contain;object-position:center;pointer-events:none;background:transparent}
+
+/* Match the letterbox and the render's black background so the video edge disappears. */
+body.landing-body{background:#010306!important}
+body.landing-body::before{z-index:-3;inset:0;background:#010306!important;background-image:none!important;filter:none;opacity:1;animation:none;transform:none}
+body.landing-body::after{background:none!important}
+body.landing-body .landing-background-video{mix-blend-mode:lighten}
