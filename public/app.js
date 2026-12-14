@@ -10,10 +10,83 @@ const state = {
   search: '',
   authMode: 'login',
   uploads: [],
+  latestUploadBatchId: null,
   uploadRunning: false,
   queueCollapsed: false,
   stageEnteringId: null
 };
+
+const uploadStore = (() => {
+  let database;
+  function open() {
+    if (!database) database = new Promise((resolve, reject) => {
+      const request = indexedDB.open('project-container-upload-queue', 2);
+      request.onupgradeneeded = () => {
+        const db = request.result;
+        if (!db.objectStoreNames.contains('queues')) db.createObjectStore('queues');
+        if (!db.objectStoreNames.contains('uploadItems')) {
+          const items = db.createObjectStore('uploadItems', { keyPath: 'key' });
+          items.createIndex('userId', 'userId', { unique: false });
+        }
+      };
+      request.onsuccess = () => resolve(request.result);
+      request.onerror = () => reject(request.error);
+    });
+    return database;
+  }
+  async function transact(storeName, mode, callback) {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(storeName, mode);
+      const store = tx.objectStore(storeName);
+      const result = callback(store);
+      tx.oncomplete = () => resolve(result?.result);
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+  return {
+    save: async (userId, uploads) => transact('uploadItems', 'readwrite', store => {
+      for (const upload of uploads) store.put({ key: `${userId}::${upload.id}`, userId, upload });
+    }),
+    remove: (userId, uploadId) => transact('uploadItems', 'readwrite', store => store.delete(`${userId}::${uploadId}`)),
+    load: async userId => {
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(['uploadItems', 'queues'], 'readwrite');
+        const items = tx.objectStore('uploadItems');
+        const records = items.index('userId').getAll(userId);
+        const legacyStore = tx.objectStore('queues');
+        const legacy = legacyStore.get(userId);
+        tx.oncomplete = () => {
+          const saved = records.result.map(record => record.upload);
+          const oldItems = Array.isArray(legacy.result) ? legacy.result : [];
+          if (oldItems.length) {
+            const migration = db.transaction(['uploadItems', 'queues'], 'readwrite');
+            const migrate = migration.objectStore('uploadItems');
+            for (const upload of oldItems) migrate.put({ key: `${userId}::${upload.id}`, userId, upload });
+            migration.objectStore('queues').delete(userId);
+            migration.oncomplete = () => resolve([...saved, ...oldItems]);
+            migration.onerror = () => reject(migration.error);
+          } else resolve(saved);
+        };
+        tx.onerror = () => reject(tx.error);
+      });
+    },
+    clear: async userId => {
+      const db = await open();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction(['uploadItems', 'queues'], 'readwrite');
+        const store = tx.objectStore('uploadItems');
+        const keys = store.index('userId').getAllKeys(userId);
+        const legacy = tx.objectStore('queues');
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        keys.onsuccess = () => keys.result.forEach(key => store.delete(key));
+        legacy.delete(userId);
+      });
+    }
+  };
+})();
 
 const authView = document.querySelector('#auth-view');
 const landingView = document.querySelector('#landing-view');
@@ -252,6 +325,13 @@ function syncProjectLocation(project) {
     else url.searchParams.delete('stageId');
     if (state.folder) url.searchParams.set('path', state.folder);
     else url.searchParams.delete('path');
+    try {
+      localStorage.setItem('project-container-last-project', JSON.stringify({
+        projectId: project.id,
+        stageId: state.activeStageId,
+        path: state.folder
+      }));
+    } catch { /* The URL still preserves the current project when storage is unavailable. */ }
   } else {
     url.searchParams.delete('projectId');
     url.searchParams.delete('stageId');
@@ -261,8 +341,15 @@ function syncProjectLocation(project) {
 }
 
 async function restoreProjectFromLocation(route = new URLSearchParams(window.location.search)) {
-  const projectId = route.get('projectId');
-  if (projectId) await openProject(projectId, route.get('stageId'), route.get('path') || '');
+  let savedRoute = null;
+  if (!route.has('projectId')) {
+    try { savedRoute = JSON.parse(localStorage.getItem('project-container-last-project') || 'null'); }
+    catch { savedRoute = null; }
+  }
+  const projectId = route.get('projectId') || savedRoute?.projectId;
+  if (projectId) {
+    await openProject(projectId, route.get('stageId') || savedRoute?.stageId, route.get('path') ?? savedRoute?.path ?? '');
+  }
 }
 
 async function openProject(projectId, stageId = null, folder = '') {
@@ -307,20 +394,34 @@ function renderProjectWorkspace() {
   const enteringStageId = state.stageEnteringId;
   const icon = iconFor(project.id);
   const breadcrumbs = state.folder.split('/').filter(Boolean);
+  const parentFolder = breadcrumbs.slice(0, -1).join('/');
   const stageTabs = project.stages.map(item => `<button class="stage-tab ${item.id === stage?.id ? 'active' : ''} ${item.id === state.stageEnteringId ? 'stage-tab-enter' : ''}" data-stage-id="${escapeHtml(item.id)}"><span>${escapeHtml(item.name)}</span><span class="stage-tab-count">${item.fileCount || 0}</span></button>`).join('');
   state.stageEnteringId = null;
   const dependency = stage?.dependsOnName ? `<div class="stage-dependency"><span class="dependency-dot"></span><span>This stage builds on <strong>${escapeHtml(stage.dependsOnName)}</strong>; its files are kept separately.</span></div>` : '';
   const pathCrumbs = `<button data-folder="">All files</button>${breadcrumbs.map((part, index) => `<span>›</span>${index === breadcrumbs.length - 1 ? `<span class="crumb-current">${escapeHtml(part)}</span>` : `<button data-folder="${escapeHtml(breadcrumbs.slice(0, index + 1).join('/'))}">${escapeHtml(part)}</button>`}`).join('')}`;
   const rows = state.fileItems.map(item => {
-    if (item.type === 'folder') return `<div class="file-row" data-open-folder="${escapeHtml(item.path)}"><div class="file-name-cell"><span class="file-type-icon folder">▰</span><span class="file-name-main">${escapeHtml(item.name)}</span></div><span class="file-size-cell">—</span><span class="file-date-cell">—</span><button class="file-action" tabindex="-1">›</button></div>`;
+    if (item.type === 'folder') return `<div class="file-row" data-open-folder="${escapeHtml(item.path)}"><div class="file-name-cell"><span class="file-type-icon folder">▰</span><span class="file-name-main">${escapeHtml(item.name)}</span></div><span class="file-size-cell">Folder</span><span class="file-date-cell">—</span><span></span><button class="file-action file-remove" data-remove-file="${escapeHtml(item.path)}" data-remove-folder="true" title="Remove folder and its contents" aria-label="Remove folder ${escapeHtml(item.name)}">×</button></div>`;
     const kind = fileKind(item.name);
-    return `<div class="file-row" data-open-file="${escapeHtml(item.path)}"><div class="file-name-cell"><span class="file-type-icon ${kind.type}">${kind.glyph}</span><span class="file-name-main">${escapeHtml(item.name)}<small class="file-name-sub">${escapeHtml(item.path)}</small></span></div><span class="file-size-cell">${formatBytes(item.size)}</span><span class="file-date-cell">${formatDate(item.modifiedAt)}</span><button class="file-action" data-download-file="${escapeHtml(item.path)}" title="Download file" aria-label="Download ${escapeHtml(item.name)}">↓</button></div>`;
+    return `<div class="file-row" data-open-file="${escapeHtml(item.path)}"><div class="file-name-cell"><span class="file-type-icon ${kind.type}">${kind.glyph}</span><span class="file-name-main">${escapeHtml(item.name)}<small class="file-name-sub">${escapeHtml(item.path)}</small></span></div><span class="file-size-cell">${formatBytes(item.size)}</span><span class="file-date-cell">${formatDate(item.modifiedAt)}</span><button class="file-action" data-download-file="${escapeHtml(item.path)}" title="Download file" aria-label="Download ${escapeHtml(item.name)}">↓</button><button class="file-action file-remove" data-remove-file="${escapeHtml(item.path)}" title="Remove file" aria-label="Remove ${escapeHtml(item.name)}">×</button></div>`;
   }).join('');
   viewContent.innerHTML = `<div class="page-header project-header"><div><div class="project-crumb"><button data-page="${project.access === 'owner' ? 'projects' : 'shared'}">Projects</button><span>›</span><span>${escapeHtml(project.ownerName)}</span></div><div class="project-title-row"><span class="project-icon ${icon.tone}">${icon.glyph}</span><h1>${escapeHtml(project.name)}</h1><span class="access-tag project-access">${escapeHtml(project.access)}</span></div><p class="project-subline">${escapeHtml(project.description || 'A project space')} · owned by ${escapeHtml(project.ownerName)}</p></div><div class="page-actions">${project.access === 'owner' ? '<button class="button button-secondary" data-action="edit-project"><span class="button-icon">✎</span> Edit</button><button class="button button-secondary" data-action="share-project"><span class="button-icon">⇄</span> Share</button>' : ''}<a class="button button-secondary" href="/api/archive?projectId=${encodeURIComponent(project.id)}"><span class="button-icon">↓</span> Download project</a></div></div>
     <div class="project-tabs-row"><div class="stage-tabs-scroll"><button class="stage-scroll-cue stage-scroll-left" data-stage-scroll="left" aria-label="Scroll stages left" hidden>‹</button><div class="stage-tabs">${stageTabs}</div><button class="stage-scroll-cue stage-scroll-right" data-stage-scroll="right" aria-label="Scroll stages right" hidden>›</button></div>${project.canEdit ? '<div class="stage-tab-actions"><button class="button button-quiet stage-reorder" data-action="reorder-stages">↕ Reorder</button><button class="button button-quiet stage-add" data-action="new-stage">＋ Add stage</button></div>' : ''}</div>${dependency}
     <div class="project-toolbar"><div class="breadcrumbs">${pathCrumbs}</div><div class="project-toolbar-right"><label class="search-box"><span>⌕</span><input id="file-search" type="search" value="${escapeHtml(state.search)}" placeholder="Find a file…" aria-label="Find a file"></label><a class="text-button" href="/api/archive?projectId=${encodeURIComponent(project.id)}&stageId=${encodeURIComponent(state.activeStageId)}" download>Download stage ↓</a></div></div>
     ${project.canEdit ? `<section class="drop-zone" id="drop-zone"><div class="drop-zone-copy"><span class="upload-cloud">↥</span><div><strong>Drop a folder or files to upload</strong><p>Folders keep their structure. Large uploads can resume after a connection drops.</p></div></div><div class="drop-zone-actions"><button class="button button-secondary" data-action="browse-folder">Choose folder</button><button class="button button-primary" data-action="browse-files">Upload files</button></div></section>` : ''}
-    <section class="file-panel"><div class="file-panel-head"><span>NAME</span><span>SIZE</span><span>UPDATED</span><span></span></div>${rows || `<div class="file-empty">${state.search ? 'No files match that search.' : 'This stage is empty. Add files whenever you are ready.'}</div>`}</section><div class="project-footer"><span>${state.fileItems.length} ${state.fileItems.length === 1 ? 'item' : 'items'} ${state.folder ? `in ${escapeHtml(state.folder)}` : 'in this folder'}</span><span>Separate files · resumable uploads · private by default</span></div>`;
+    <section class="file-panel"><div class="file-panel-head"><span>NAME</span><span>SIZE</span><span>UPDATED</span><span></span><span></span></div>${rows || `<div class="file-empty">${state.search ? 'No files match that search.' : 'This stage is empty. Add files whenever you are ready.'}</div>`}</section><div class="project-footer"><span>${state.fileItems.length} ${state.fileItems.length === 1 ? 'item' : 'items'} ${state.folder ? `in ${escapeHtml(state.folder)}` : 'in this folder'}</span><span>Separate files · resumable uploads · private by default</span></div>`;
+  const backButton = document.createElement('button');
+  backButton.className = 'folder-back';
+  backButton.dataset.folder = parentFolder;
+  backButton.disabled = breadcrumbs.length === 0;
+  backButton.setAttribute('aria-label', 'Go to parent folder');
+  backButton.textContent = 'Back';
+  const breadcrumbsEl = viewContent.querySelector('.breadcrumbs');
+  breadcrumbsEl?.prepend(backButton);
+  const dropZone = viewContent.querySelector('#drop-zone');
+  if (breadcrumbsEl && dropZone) {
+    breadcrumbsEl.classList.add('breadcrumbs-under-upload');
+    dropZone.insertAdjacentElement('afterend', breadcrumbsEl);
+  }
   syncFileSearch();
   syncStageScrollCues();
   if (enteringStageId) requestAnimationFrame(() => {
@@ -363,6 +464,16 @@ function showModal(title, description, body, wide = false) {
 }
 
 function closeModal() { modalRoot.innerHTML = ''; }
+
+function persistUploadQueue(uploads) {
+  if (!state.user) return Promise.resolve();
+  const pending = uploads.filter(upload => upload.status !== 'done').map(upload => ({
+    ...upload,
+    status: upload.status === 'error' ? 'error' : 'queued',
+    progress: 0
+  }));
+  return pending.length ? uploadStore.save(state.user.userId, pending) : Promise.resolve();
+}
 
 function showProjectModal() {
   showModal('Start a project', 'Give this work a name. You can add stages and files next.', `<form class="modal-form" id="project-form"><label class="field-label" for="project-name">Project name</label><div class="field-wrap"><input id="project-name" name="name" maxlength="80" placeholder="e.g. Field notes" required autofocus></div><label class="field-label" for="project-description">A short description <span class="field-hint" style="display:inline">optional</span></label><textarea id="project-description" name="description" maxlength="500" placeholder="What are you working on?"></textarea><div class="modal-error" id="modal-error"></div><div class="modal-actions"><button type="button" class="button button-secondary" data-close-modal>Cancel</button><button class="button button-primary" type="submit">Create project <span>→</span></button></div></form>`);
@@ -444,33 +555,80 @@ async function openPreview(filePath) {
   }
 }
 
+let queueRenderTimer = null;
 function renderQueue() {
+  if (queueRenderTimer !== null) return;
+  queueRenderTimer = window.setTimeout(() => {
+    queueRenderTimer = null;
+    renderQueueNow();
+  }, 120);
+}
+
+function renderQueueNow() {
   const existing = document.querySelector('.upload-queue');
-  if (!state.uploads.length) { existing?.remove(); return; }
+  const queueScrollTop = existing?.querySelector('.queue-items')?.scrollTop ?? 0;
+  if (!state.uploads.length) { existing?.remove(); if (state.user) uploadStore.clear(state.user.userId).catch(() => {}); return; }
+  state.uploads.sort((a, b) => Number(b.status === 'error') - Number(a.status === 'error'));
   const completed = state.uploads.filter(upload => upload.status === 'done').length;
   const busy = state.uploads.filter(upload => upload.status === 'uploading' || upload.status === 'checking').length;
   const checking = state.uploads.some(upload => upload.status === 'checking');
   const title = checking ? 'Checking saved chunks' : busy ? `Uploading ${busy} ${busy === 1 ? 'file' : 'files'}` : completed === state.uploads.length ? 'Uploads complete' : 'Upload queue';
   const body = state.queueCollapsed ? '' : `<div class="queue-items">${state.uploads.map(upload => `<div class="queue-item"><div class="queue-item-top"><span class="queue-file-icon">${fileKind(upload.path).glyph}</span><span class="queue-file-copy"><strong title="${escapeHtml(upload.path)}">${escapeHtml(upload.path)}</strong><small>${formatBytes(upload.file.size)} · ${upload.status === 'done' ? 'Saved to this stage' : upload.status === 'checking' ? 'Verifying saved chunks against this file' : upload.status === 'uploading' ? 'Resumable upload in progress' : upload.status === 'error' ? 'Upload stopped' : 'Waiting to upload'}</small></span><span class="queue-status ${upload.status === 'error' ? 'error' : upload.status === 'done' ? 'done' : ''}">${upload.status === 'done' ? 'SAVED' : upload.status === 'error' ? 'ERROR' : upload.status === 'checking' ? 'CHECK' : `${Math.floor(upload.progress)}%`}</span></div><div class="queue-track"><span style="width:${upload.progress}%"></span></div>${upload.error ? `<div class="queue-error"><span>${escapeHtml(upload.error)}</span><button class="queue-retry" data-retry-upload="${escapeHtml(upload.id)}">Retry</button></div>` : ''}</div>`).join('')}</div>`;
   const markup = `<aside class="upload-queue"><div class="upload-queue-head"><span class="upload-queue-mark">↥</span><span class="upload-queue-head-copy"><strong>${title}</strong><small>${completed} of ${state.uploads.length} files saved</small></span><button class="queue-collapse" data-action="collapse-queue" aria-label="${state.queueCollapsed ? 'Expand' : 'Collapse'} upload queue">${state.queueCollapsed ? '⌃' : '⌄'}</button><button class="queue-collapse" data-action="dismiss-queue" aria-label="Dismiss upload queue">×</button></div>${body}</aside>`;
-  if (existing) existing.outerHTML = markup;
-  else document.body.insertAdjacentHTML('beforeend', markup);
+  if (existing) {
+    const parsed = document.createElement('div');
+    parsed.innerHTML = markup;
+    const replacement = parsed.firstElementChild;
+    const previousItems = existing.querySelector('.queue-items');
+    const nextItems = replacement.querySelector('.queue-items');
+    if (previousItems && nextItems) {
+      previousItems.innerHTML = nextItems.innerHTML;
+      nextItems.replaceWith(previousItems);
+    }
+    existing.replaceWith(replacement);
+  } else document.body.insertAdjacentHTML('beforeend', markup);
+  const updatedItems = document.querySelector('.upload-queue .queue-items');
+  if (updatedItems && !state.queueCollapsed && queueScrollTop) {
+    requestAnimationFrame(() => { if (updatedItems.isConnected) updatedItems.scrollTop = queueScrollTop; });
+  }
+  const batch = state.latestUploadBatchId ? state.uploads.filter(upload => upload.batchId === state.latestUploadBatchId) : [];
+  if (batch.length) {
+    const total = Math.max(batch.length, ...batch.map(upload => Number(upload.batchTotal) || 0));
+    const done = Math.max(total - batch.length, batch.filter(upload => upload.status === 'done').length);
+    const summary = document.querySelector('.upload-queue-head-copy small');
+    if (summary) summary.textContent = `${done} of ${total} files uploaded · ${total - done} remaining`;
+  }
 }
 
 function addUploads(files) {
   if (!state.project?.canEdit || !state.activeStageId) return;
-  const seen = new Set(state.uploads.filter(upload => upload.status !== 'done').map(upload => `${upload.path}:${upload.file.size}:${upload.file.lastModified}`));
+  const pendingByKey = new Map(state.uploads.filter(upload => upload.status !== 'done').map(upload => [`${upload.path}:${upload.file.size}:${upload.file.lastModified}`, upload]));
   const additions = [];
+  const retried = [];
   for (const file of files) {
     const relativePath = file.relativePath || file.webkitRelativePath || file.name;
     const key = `${relativePath}:${file.size}:${file.lastModified}`;
-    if (seen.has(key)) continue;
-    seen.add(key);
+    const existing = pendingByKey.get(key);
+    if (existing) {
+      if (existing.status === 'error') {
+        existing.file = file;
+        existing.status = 'queued';
+        existing.progress = 0;
+        existing.error = '';
+      }
+      retried.push(existing);
+      continue;
+    }
     additions.push({ id: crypto.randomUUID(), file, path: relativePath, progress: 0, status: 'queued', error: '', projectId: state.project.id, stageId: state.activeStageId });
   }
-  if (!additions.length) return;
+  if (!additions.length && !retried.length) return;
+  state.latestUploadBatchId = crypto.randomUUID();
+  const batchCreatedAt = Date.now();
+  const batchTotal = additions.length + retried.length;
+  [...additions, ...retried].forEach(upload => { upload.batchId = state.latestUploadBatchId; upload.batchTotal = batchTotal; upload.batchCreatedAt = batchCreatedAt; });
   state.uploads.push(...additions);
   state.queueCollapsed = false;
+  persistUploadQueue([...additions, ...retried]).catch(() => {});
   renderQueue();
   void runUploadQueue();
 }
@@ -553,10 +711,12 @@ async function uploadOne(upload) {
     await api(`/api/uploads/${encodeURIComponent(session.uploadId)}/complete`, { method: 'POST', body: {} });
     upload.progress = 100;
     upload.status = 'done';
+    if (state.user) uploadStore.remove(state.user.userId, upload.id).catch(() => {});
     renderQueue();
   } catch (error) {
     upload.status = 'error';
     upload.error = error.message || 'Upload stopped. Retry to continue from saved chunks.';
+    persistUploadQueue([upload]).catch(() => {});
     renderQueue();
   }
 }
@@ -571,7 +731,7 @@ async function runUploadQueue() {
       await uploadOne(next);
     }
   };
-  await Promise.all([worker(), worker(), worker()]);
+  await Promise.all([worker(), worker(), worker(), worker(), worker(), worker()]);
   state.uploadRunning = false;
   if (state.uploads.length && state.uploads.every(upload => upload.status === 'done')) {
     showToast('Your files are saved and ready in this stage.');
@@ -642,8 +802,12 @@ document.querySelector('#auth-form').addEventListener('submit', async event => {
     await refreshDashboard();
     state.page = 'dashboard';
     const route = new URLSearchParams(window.location.search);
+    route.delete('auth');
+    const url = new URL(window.location.href);
+    url.searchParams.delete('auth');
+    window.history.replaceState(window.history.state, '', url);
     showApp();
-    if (route.has('projectId')) await restoreProjectFromLocation(route);
+    await restoreProjectFromLocation(route);
   } catch (error) {
     message.textContent = error.message;
     message.hidden = false;
@@ -748,12 +912,26 @@ document.body.addEventListener('click', async event => {
   }
   const fileDownload = event.target.closest('[data-download-file]');
   if (fileDownload) { event.stopPropagation(); window.location.assign(fileUrl(state.project.id, state.activeStageId, fileDownload.dataset.downloadFile, true)); return; }
+  const removeFile = event.target.closest('[data-remove-file]');
+  if (removeFile) {
+    event.stopPropagation();
+    const path = removeFile.dataset.removeFile;
+    const folder = removeFile.dataset.removeFolder === 'true';
+    try {
+      await api('/api/files', { method: 'DELETE', body: { projectId: state.project.id, stageId: state.activeStageId, path, folder } });
+      await refreshDashboard();
+      await loadFiles();
+      renderProjectWorkspace();
+      showToast(folder ? 'Folder and its files removed.' : 'File removed.');
+    } catch (error) { showToast(error.message, 'error'); }
+    return;
+  }
   const file = event.target.closest('[data-open-file]');
   if (file) { await openPreview(file.dataset.openFile); return; }
   const retry = event.target.closest('[data-retry-upload]');
   if (retry) {
     const upload = state.uploads.find(item => item.id === retry.dataset.retryUpload);
-    if (upload) { upload.status = 'queued'; upload.error = ''; renderQueue(); void runUploadQueue(); }
+    if (upload) { upload.status = 'queued'; upload.error = ''; persistUploadQueue([upload]).catch(() => {}); renderQueue(); void runUploadQueue(); }
     return;
   }
   const removeMember = event.target.closest('[data-remove-member]');
@@ -900,13 +1078,22 @@ document.querySelector('#help-button').addEventListener('click', () => showModal
 async function initialize() {
   const route = new URLSearchParams(window.location.search);
   if (route.get('auth') === 'signup') state.authMode = 'signup';
-  const hasProjectRoute = route.has('projectId');
   try {
     const result = await api('/api/me');
     state.user = result.user;
+    if (route.has('auth')) {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('auth');
+      window.history.replaceState(window.history.state, '', url);
+      route.delete('auth');
+    }
+    const savedUploads = await uploadStore.load(state.user.userId).catch(() => []);
+    state.uploads = (savedUploads || []).filter(upload => upload.file instanceof Blob).map(upload => ({ ...upload, status: 'queued', error: '' }));
+    state.latestUploadBatchId = state.uploads.reduce((latest, upload) => (upload.batchCreatedAt || 0) > (latest?.batchCreatedAt || 0) ? upload : latest, null)?.batchId || null;
     await refreshDashboard();
     showApp();
-    if (hasProjectRoute) await restoreProjectFromLocation(route);
+    if (state.uploads.some(upload => upload.status === 'queued')) { renderQueue(); void runUploadQueue(); }
+    await restoreProjectFromLocation(route);
   } catch {
     state.user = null;
     showAuth();

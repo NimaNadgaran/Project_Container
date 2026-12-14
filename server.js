@@ -776,6 +776,34 @@ async function handleApi(req, res, url) {
     return json(res, 200, { path: folder, items: listFolder(projectId, stageId, folder) });
   }
 
+  if (req.method === 'DELETE' && pathname === '/api/files') {
+    const body = await readJson(req);
+    const projectId = String(body.projectId || '');
+    const stageId = String(body.stageId || '');
+    const relativePath = normalizeRelativePath(body.path || '');
+    const access = requireProject(req, res, projectId, 'edit');
+    if (!access) return;
+    if (!stageForRequest(res, projectId, stageId)) return;
+    const rows = body.folder === true
+      ? db.prepare(`SELECT relative_path FROM files WHERE project_id = ? AND stage_id = ? AND substr(relative_path, 1, length(?)) = ?`).all(projectId, stageId, `${relativePath}/`, `${relativePath}/`)
+      : db.prepare('SELECT relative_path FROM files WHERE project_id = ? AND stage_id = ? AND relative_path = ?').all(projectId, stageId, relativePath);
+    if (!rows.length) return fail(res, 404, body.folder === true ? 'Folder not found.' : 'File not found.');
+    const remove = db.prepare('DELETE FROM files WHERE project_id = ? AND stage_id = ? AND relative_path = ?');
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      for (const row of rows) {
+        remove.run(projectId, stageId, row.relative_path);
+        fs.rmSync(storagePath(projectId, stageId, row.relative_path), { force: true });
+      }
+      db.prepare('UPDATE projects SET updated_at = ? WHERE id = ?').run(Date.now(), projectId);
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    return json(res, 200, { removed: rows.length });
+  }
+
   if (req.method === 'POST' && pathname === '/api/uploads/init') {
     const body = await readJson(req);
     const projectId = String(body.projectId || '');
