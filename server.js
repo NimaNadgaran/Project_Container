@@ -744,6 +744,28 @@ async function handleApi(req, res, url) {
     return json(res, 201, { id, name, dependsOnStageId: parent?.id || null, dependsOnName: parent?.name || null, position, fileCount: 0, bytes: 0 });
   }
 
+  const stageOrderMatch = /^\/api\/projects\/([^/]+)\/stages\/order$/.exec(pathname);
+  if (req.method === 'PATCH' && stageOrderMatch) {
+    const projectId = decodeURIComponent(stageOrderMatch[1]);
+    if (!requireProject(req, res, projectId, 'edit')) return;
+    const body = await readJson(req);
+    const stageIds = body.stageIds;
+    const currentIds = db.prepare('SELECT id FROM stages WHERE project_id = ? ORDER BY position').all(projectId).map(stage => stage.id);
+    if (!Array.isArray(stageIds) || stageIds.length !== currentIds.length || new Set(stageIds).size !== currentIds.length || stageIds.some(id => typeof id !== 'string' || !currentIds.includes(id))) {
+      return fail(res, 400, 'Provide every stage in this project exactly once.');
+    }
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      const setPosition = db.prepare('UPDATE stages SET position = ? WHERE id = ? AND project_id = ?');
+      stageIds.forEach((id, position) => setPosition.run(position, id, projectId));
+      db.exec('COMMIT');
+    } catch (error) {
+      db.exec('ROLLBACK');
+      throw error;
+    }
+    return json(res, 200, { ok: true, stageIds });
+  }
+
   if (req.method === 'GET' && pathname === '/api/files') {
     const projectId = url.searchParams.get('projectId') || '';
     const stageId = url.searchParams.get('stageId') || '';
@@ -1006,7 +1028,7 @@ async function serveStatic(req, res, url) {
     const stat = await fsp.stat(file);
     if (!stat.isFile()) return fail(res, 404, 'Page not found.');
     const mime = mimeTypes[path.extname(file).toLowerCase()] || 'application/octet-stream';
-    res.writeHead(200, { 'Content-Type': mime, 'Content-Length': stat.size, 'Cache-Control': path.basename(file) === 'index.html' ? 'no-cache' : 'public, max-age=3600' });
+    res.writeHead(200, { 'Content-Type': mime, 'Content-Length': stat.size, 'Cache-Control': file.endsWith('.html') ? 'no-cache' : 'public, max-age=3600' });
     if (req.method === 'HEAD') return res.end();
     fs.createReadStream(file).pipe(res);
   } catch { fail(res, 404, 'Page not found.'); }

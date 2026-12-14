@@ -11,7 +11,8 @@ const state = {
   authMode: 'login',
   uploads: [],
   uploadRunning: false,
-  queueCollapsed: false
+  queueCollapsed: false,
+  stageEnteringId: null
 };
 
 const authView = document.querySelector('#auth-view');
@@ -230,6 +231,7 @@ function renderCurrentPage() {
     renderProjectWorkspace();
     return;
   }
+  syncProjectLocation(null);
   const owned = state.projects.filter(project => project.access === 'owner');
   const shared = state.projects.filter(project => project.access !== 'owner');
   const renderers = {
@@ -242,7 +244,28 @@ function renderCurrentPage() {
   viewContent.innerHTML = (renderers[state.page] || renderDashboard)();
 }
 
-async function openProject(projectId) {
+function syncProjectLocation(project) {
+  const url = new URL(window.location.href);
+  if (project) {
+    url.searchParams.set('projectId', project.id);
+    if (state.activeStageId) url.searchParams.set('stageId', state.activeStageId);
+    else url.searchParams.delete('stageId');
+    if (state.folder) url.searchParams.set('path', state.folder);
+    else url.searchParams.delete('path');
+  } else {
+    url.searchParams.delete('projectId');
+    url.searchParams.delete('stageId');
+    url.searchParams.delete('path');
+  }
+  window.history.replaceState(window.history.state, '', url);
+}
+
+async function restoreProjectFromLocation(route = new URLSearchParams(window.location.search)) {
+  const projectId = route.get('projectId');
+  if (projectId) await openProject(projectId, route.get('stageId'), route.get('path') || '');
+}
+
+async function openProject(projectId, stageId = null, folder = '') {
   viewContent.innerHTML = '<div class="workspace-loading"><span class="spinner"></span><span>Opening project…</span></div>';
   try {
     const result = await api(`/api/projects/detail?projectId=${encodeURIComponent(projectId)}`);
@@ -250,8 +273,8 @@ async function openProject(projectId) {
     state.project.stages = result.stages;
     state.project.members = result.members;
     state.project.canEdit = result.canEdit;
-    state.activeStageId = result.stages[0]?.id || null;
-    state.folder = '';
+    state.activeStageId = result.stages.some(stage => stage.id === stageId) ? stageId : result.stages[0]?.id || null;
+    state.folder = folder;
     state.search = '';
     state.page = 'project';
     await loadFiles();
@@ -279,24 +302,60 @@ async function loadFiles() {
 function renderProjectWorkspace() {
   const project = state.project;
   if (!project) return;
+  syncProjectLocation(project);
   const stage = project.stages.find(row => row.id === state.activeStageId);
+  const enteringStageId = state.stageEnteringId;
   const icon = iconFor(project.id);
   const breadcrumbs = state.folder.split('/').filter(Boolean);
-  const visibleItems = state.fileItems.filter(item => item.name.toLowerCase().includes(state.search.toLowerCase()));
-  const stageTabs = project.stages.map(item => `<button class="stage-tab ${item.id === stage?.id ? 'active' : ''}" data-stage-id="${escapeHtml(item.id)}"><span>${escapeHtml(item.name)}</span><span class="stage-tab-count">${item.fileCount || 0}</span></button>`).join('');
+  const stageTabs = project.stages.map(item => `<button class="stage-tab ${item.id === stage?.id ? 'active' : ''} ${item.id === state.stageEnteringId ? 'stage-tab-enter' : ''}" data-stage-id="${escapeHtml(item.id)}"><span>${escapeHtml(item.name)}</span><span class="stage-tab-count">${item.fileCount || 0}</span></button>`).join('');
+  state.stageEnteringId = null;
   const dependency = stage?.dependsOnName ? `<div class="stage-dependency"><span class="dependency-dot"></span><span>This stage builds on <strong>${escapeHtml(stage.dependsOnName)}</strong>; its files are kept separately.</span></div>` : '';
   const pathCrumbs = `<button data-folder="">All files</button>${breadcrumbs.map((part, index) => `<span>›</span>${index === breadcrumbs.length - 1 ? `<span class="crumb-current">${escapeHtml(part)}</span>` : `<button data-folder="${escapeHtml(breadcrumbs.slice(0, index + 1).join('/'))}">${escapeHtml(part)}</button>`}`).join('')}`;
-  const rows = visibleItems.map(item => {
+  const rows = state.fileItems.map(item => {
     if (item.type === 'folder') return `<div class="file-row" data-open-folder="${escapeHtml(item.path)}"><div class="file-name-cell"><span class="file-type-icon folder">▰</span><span class="file-name-main">${escapeHtml(item.name)}</span></div><span class="file-size-cell">—</span><span class="file-date-cell">—</span><button class="file-action" tabindex="-1">›</button></div>`;
     const kind = fileKind(item.name);
     return `<div class="file-row" data-open-file="${escapeHtml(item.path)}"><div class="file-name-cell"><span class="file-type-icon ${kind.type}">${kind.glyph}</span><span class="file-name-main">${escapeHtml(item.name)}<small class="file-name-sub">${escapeHtml(item.path)}</small></span></div><span class="file-size-cell">${formatBytes(item.size)}</span><span class="file-date-cell">${formatDate(item.modifiedAt)}</span><button class="file-action" data-download-file="${escapeHtml(item.path)}" title="Download file" aria-label="Download ${escapeHtml(item.name)}">↓</button></div>`;
   }).join('');
-  viewContent.innerHTML = `<div class="page-header project-header"><div><div class="project-crumb"><button data-page="${project.access === 'owner' ? 'projects' : 'shared'}">Projects</button><span>›</span><span>${escapeHtml(project.ownerName)}</span></div><div class="project-title-row"><span class="project-icon ${icon.tone}">${icon.glyph}</span><h1>${escapeHtml(project.name)}</h1></div><p class="project-subline">${escapeHtml(project.description || 'A project space')} · owned by ${escapeHtml(project.ownerName)}</p></div><div class="page-actions">${project.access === 'owner' ? '<button class="button button-secondary" data-action="edit-project"><span class="button-icon">✎</span> Edit</button><button class="button button-secondary" data-action="share-project"><span class="button-icon">⇄</span> Share</button>' : ''}<a class="button button-secondary" href="/api/archive?projectId=${encodeURIComponent(project.id)}"><span class="button-icon">↓</span> Download project</a></div></div>
-    <div class="project-tabs-row"><div class="stage-tabs">${stageTabs}</div>${project.canEdit ? '<button class="button button-quiet stage-add" data-action="new-stage">＋ Add stage</button>' : ''}</div>${dependency}
-    <div class="project-toolbar"><div class="breadcrumbs">${pathCrumbs}</div><div class="project-toolbar-right"><label class="search-box"><span>⌕</span><input id="file-search" type="search" value="${escapeHtml(state.search)}" placeholder="Find a file…" aria-label="Find a file"></label><a class="text-button" href="/api/archive?projectId=${encodeURIComponent(project.id)}&stageId=${encodeURIComponent(state.activeStageId)}" download>Download stage ↓</a><span class="access-tag">${escapeHtml(project.access)}</span></div></div>
+  viewContent.innerHTML = `<div class="page-header project-header"><div><div class="project-crumb"><button data-page="${project.access === 'owner' ? 'projects' : 'shared'}">Projects</button><span>›</span><span>${escapeHtml(project.ownerName)}</span></div><div class="project-title-row"><span class="project-icon ${icon.tone}">${icon.glyph}</span><h1>${escapeHtml(project.name)}</h1><span class="access-tag project-access">${escapeHtml(project.access)}</span></div><p class="project-subline">${escapeHtml(project.description || 'A project space')} · owned by ${escapeHtml(project.ownerName)}</p></div><div class="page-actions">${project.access === 'owner' ? '<button class="button button-secondary" data-action="edit-project"><span class="button-icon">✎</span> Edit</button><button class="button button-secondary" data-action="share-project"><span class="button-icon">⇄</span> Share</button>' : ''}<a class="button button-secondary" href="/api/archive?projectId=${encodeURIComponent(project.id)}"><span class="button-icon">↓</span> Download project</a></div></div>
+    <div class="project-tabs-row"><div class="stage-tabs-scroll"><button class="stage-scroll-cue stage-scroll-left" data-stage-scroll="left" aria-label="Scroll stages left" hidden>‹</button><div class="stage-tabs">${stageTabs}</div><button class="stage-scroll-cue stage-scroll-right" data-stage-scroll="right" aria-label="Scroll stages right" hidden>›</button></div>${project.canEdit ? '<div class="stage-tab-actions"><button class="button button-quiet stage-reorder" data-action="reorder-stages">↕ Reorder</button><button class="button button-quiet stage-add" data-action="new-stage">＋ Add stage</button></div>' : ''}</div>${dependency}
+    <div class="project-toolbar"><div class="breadcrumbs">${pathCrumbs}</div><div class="project-toolbar-right"><label class="search-box"><span>⌕</span><input id="file-search" type="search" value="${escapeHtml(state.search)}" placeholder="Find a file…" aria-label="Find a file"></label><a class="text-button" href="/api/archive?projectId=${encodeURIComponent(project.id)}&stageId=${encodeURIComponent(state.activeStageId)}" download>Download stage ↓</a></div></div>
     ${project.canEdit ? `<section class="drop-zone" id="drop-zone"><div class="drop-zone-copy"><span class="upload-cloud">↥</span><div><strong>Drop a folder or files to upload</strong><p>Folders keep their structure. Large uploads can resume after a connection drops.</p></div></div><div class="drop-zone-actions"><button class="button button-secondary" data-action="browse-folder">Choose folder</button><button class="button button-primary" data-action="browse-files">Upload files</button></div></section>` : ''}
     <section class="file-panel"><div class="file-panel-head"><span>NAME</span><span>SIZE</span><span>UPDATED</span><span></span></div>${rows || `<div class="file-empty">${state.search ? 'No files match that search.' : 'This stage is empty. Add files whenever you are ready.'}</div>`}</section><div class="project-footer"><span>${state.fileItems.length} ${state.fileItems.length === 1 ? 'item' : 'items'} ${state.folder ? `in ${escapeHtml(state.folder)}` : 'in this folder'}</span><span>Separate files · resumable uploads · private by default</span></div>`;
+  syncFileSearch();
+  syncStageScrollCues();
+  if (enteringStageId) requestAnimationFrame(() => {
+    [...viewContent.querySelectorAll('.stage-tab')].find(tab => tab.dataset.stageId === enteringStageId)?.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+  });
   bindDropZone();
+}
+
+function syncStageScrollCues() {
+  const wrapper = viewContent.querySelector('.stage-tabs-scroll');
+  const tabs = wrapper?.querySelector('.stage-tabs');
+  if (!wrapper || !tabs) return;
+  const overflowing = tabs.scrollWidth > tabs.clientWidth + 1;
+  wrapper.classList.toggle('has-overflow', overflowing);
+  wrapper.querySelectorAll('.stage-scroll-cue').forEach(button => { button.hidden = !overflowing; });
+}
+
+function syncFileSearch() {
+  const input = document.querySelector('#file-search');
+  const panel = document.querySelector('.file-panel');
+  if (!input || !panel) return;
+  const query = input.value.trim().toLowerCase();
+  let visibleCount = 0;
+  const rows = panel.querySelectorAll('.file-row');
+  rows.forEach(row => {
+    const matches = row.querySelector('.file-name-main')?.textContent.toLowerCase().includes(query) ?? false;
+    row.hidden = !matches;
+    if (matches) visibleCount += 1;
+  });
+  panel.querySelector('.search-empty')?.remove();
+  const emptyState = panel.querySelector('.file-empty:not(.search-empty)');
+  if (emptyState) emptyState.textContent = query && state.fileItems.length ? 'No files match that search.' : 'This stage is empty. Add files whenever you are ready.';
+  if (query && rows.length && visibleCount === 0) {
+    panel.insertAdjacentHTML('beforeend', '<div class="file-empty search-empty">No files match that search.</div>');
+  }
 }
 
 function showModal(title, description, body, wide = false) {
@@ -313,6 +372,33 @@ function showProjectModal() {
 function showStageModal() {
   const options = state.project.stages.map(stage => `<option value="${escapeHtml(stage.id)}">${escapeHtml(stage.name)}</option>`).join('');
   showModal('Add a stage', 'A new stage starts with its own empty files and folders.', `<form class="modal-form" id="stage-form"><label class="field-label" for="stage-name">Stage name</label><div class="field-wrap"><input id="stage-name" name="name" maxlength="60" placeholder="e.g. Exploration" required></div><label class="field-label" for="stage-parent">Builds on <span class="field-hint" style="display:inline">optional</span></label><select class="select-input" id="stage-parent" name="dependsOnStageId"><option value="">No dependency</option>${options}</select><p class="field-hint">The dependency is recorded for context. This stage’s files stay independent.</p><div class="modal-error" id="modal-error"></div><div class="modal-actions"><button type="button" class="button button-secondary" data-close-modal>Cancel</button><button class="button button-primary" type="submit">Add stage</button></div></form>`);
+}
+
+function showStageOrderModal() {
+  const stages = state.project.stages;
+  const rows = stages.map((stage, index) => `<li class="stage-order-item" draggable="true" data-sort-stage="${escapeHtml(stage.id)}"><span class="stage-order-grip" aria-hidden="true">⠿</span><span class="stage-order-number">${index + 1}</span><span class="stage-order-name">${escapeHtml(stage.name)}</span><span class="stage-order-controls"><button type="button" data-move-stage="up" aria-label="Move ${escapeHtml(stage.name)} up" ${index === 0 ? 'disabled' : ''}>↑</button><button type="button" data-move-stage="down" aria-label="Move ${escapeHtml(stage.name)} down" ${index === stages.length - 1 ? 'disabled' : ''}>↓</button></span></li>`).join('');
+  showModal('Reorder stages', 'Drag stages into the order you want, then apply your changes.', `<form id="stage-order-form"><ol class="stage-order-list">${rows}</ol><div class="modal-error" id="modal-error"></div><div class="modal-actions"><button type="button" class="button button-secondary" data-close-modal>Cancel</button><button class="button button-primary" type="submit">Apply order</button></div></form>`);
+}
+
+function updateStageOrderControls() {
+  const rows = [...modalRoot.querySelectorAll('.stage-order-item')];
+  rows.forEach((row, index) => {
+    row.querySelector('.stage-order-number').textContent = String(index + 1);
+    const buttons = row.querySelectorAll('[data-move-stage]');
+    buttons[0].disabled = index === 0;
+    buttons[1].disabled = index === rows.length - 1;
+  });
+}
+
+function moveStageOrderRow(row, beforeNode) {
+  if (!row || beforeNode === row || row.nextElementSibling === beforeNode) return;
+  const list = row.parentElement;
+  const previousTops = new Map([...list.children].map(item => [item, item.getBoundingClientRect().top]));
+  list.insertBefore(row, beforeNode);
+  for (const item of list.children) {
+    const delta = previousTops.get(item) - item.getBoundingClientRect().top;
+    if (delta) item.animate([{ transform: `translateY(${delta}px)` }, { transform: 'translateY(0)' }], { duration: 180, easing: 'ease-out' });
+  }
 }
 
 async function showShareModal() {
@@ -555,7 +641,9 @@ document.querySelector('#auth-form').addEventListener('submit', async event => {
     state.user = result.user;
     await refreshDashboard();
     state.page = 'dashboard';
+    const route = new URLSearchParams(window.location.search);
     showApp();
+    if (route.has('projectId')) await restoreProjectFromLocation(route);
   } catch (error) {
     message.textContent = error.message;
     message.hidden = false;
@@ -583,6 +671,22 @@ document.body.addEventListener('click', async event => {
   const closeButton = event.target.closest('button[data-close-modal]');
   const backdrop = event.target.classList.contains('modal-backdrop');
   if (closeButton || backdrop) { closeModal(); return; }
+  const stageScrollCue = event.target.closest('[data-stage-scroll]');
+  if (stageScrollCue) {
+    const tabs = viewContent.querySelector('.stage-tabs');
+    if (tabs) tabs.scrollBy({ left: (stageScrollCue.dataset.stageScroll === 'left' ? -1 : 1) * Math.max(150, tabs.clientWidth * 0.72), behavior: 'smooth' });
+    return;
+  }
+  const moveStageButton = event.target.closest('[data-move-stage]');
+  if (moveStageButton) {
+    const row = moveStageButton.closest('.stage-order-item');
+    const sibling = moveStageButton.dataset.moveStage === 'up' ? row?.previousElementSibling : row?.nextElementSibling;
+    if (row && sibling) {
+      moveStageOrderRow(row, moveStageButton.dataset.moveStage === 'up' ? sibling : sibling.nextElementSibling);
+      updateStageOrderControls();
+    }
+    return;
+  }
   const pageButton = event.target.closest('[data-page]');
   if (pageButton) {
     const page = pageButton.dataset.page;
@@ -598,6 +702,7 @@ document.body.addEventListener('click', async event => {
   if (action) {
     if (action === 'new-project') showProjectModal();
     if (action === 'new-stage') showStageModal();
+    if (action === 'reorder-stages') showStageOrderModal();
     if (action === 'share-project') await showShareModal();
     if (action === 'edit-project') showEditProjectModal();
     if (action === 'browse-folder') folderPicker.click();
@@ -668,6 +773,33 @@ document.body.addEventListener('click', async event => {
   }
 });
 
+viewContent.addEventListener('scroll', event => {
+  if (event.target.matches?.('.stage-tabs')) syncStageScrollCues();
+}, true);
+window.addEventListener('resize', syncStageScrollCues);
+document.fonts?.ready.then(syncStageScrollCues);
+
+modalRoot.addEventListener('dragstart', event => {
+  const row = event.target.closest('.stage-order-item');
+  if (!row) return;
+  event.dataTransfer.effectAllowed = 'move';
+  event.dataTransfer.setData('text/plain', row.dataset.sortStage);
+  row.classList.add('dragging');
+});
+
+modalRoot.addEventListener('dragover', event => {
+  const target = event.target.closest('.stage-order-item');
+  const dragged = modalRoot.querySelector('.stage-order-item.dragging');
+  if (!target || !dragged || target === dragged) return;
+  event.preventDefault();
+  const bounds = target.getBoundingClientRect();
+  const insertAfter = event.clientY > bounds.top + bounds.height / 2;
+  moveStageOrderRow(dragged, insertAfter ? target.nextElementSibling : target);
+  updateStageOrderControls();
+});
+
+modalRoot.addEventListener('dragend', event => event.target.closest('.stage-order-item')?.classList.remove('dragging'));
+
 folderPicker.addEventListener('change', () => {
   const files = [...folderPicker.files].map(file => Object.assign(file, { relativePath: file.webkitRelativePath || file.name }));
   addUploads(files);
@@ -677,13 +809,7 @@ folderPicker.addEventListener('change', () => {
 viewContent.addEventListener('input', event => {
   if (event.target.id !== 'file-search') return;
   state.search = event.target.value;
-  document.querySelectorAll('.file-row').forEach(row => { row.hidden = !row.querySelector('.file-name-main')?.textContent.toLowerCase().includes(state.search.toLowerCase()); });
-  const empty = document.querySelector('.file-empty');
-  if (!empty && ![...document.querySelectorAll('.file-row')].some(row => !row.hidden)) {
-    const panel = document.querySelector('.file-panel');
-    if (panel && !panel.querySelector('.file-empty')) panel.insertAdjacentHTML('beforeend', '<div class="file-empty search-empty">No files match that search.</div>');
-  } else if (empty) empty.textContent = state.search ? 'No files match that search.' : 'This stage is empty. Add files whenever you are ready.';
-  if (!state.search) document.querySelector('.search-empty')?.remove();
+  syncFileSearch();
 });
 
 modalRoot.addEventListener('submit', async event => {
@@ -700,7 +826,20 @@ modalRoot.addEventListener('submit', async event => {
     const button = event.target.querySelector('[type="submit"]'); button.disabled = true;
     try {
       const result = await api(`/api/projects/${encodeURIComponent(state.project.id)}/stages`, { method: 'POST', body: Object.fromEntries(formData) });
-      closeModal(); await openProject(state.project.id); state.activeStageId = result.id; await loadFiles(); renderProjectWorkspace(); showToast('A new independent stage is ready.');
+      closeModal();
+      state.project.stages.push(result);
+      state.activeStageId = result.id; state.folder = ''; state.search = ''; state.stageEnteringId = result.id;
+      await loadFiles(); renderProjectWorkspace(); showToast('A new independent stage is ready.');
+    } catch (error) { setModalError(error.message); button.disabled = false; }
+  }
+  if (event.target.id === 'stage-order-form') {
+    const button = event.target.querySelector('[type="submit"]'); button.disabled = true;
+    const stageIds = [...event.target.querySelectorAll('[data-sort-stage]')].map(row => row.dataset.sortStage);
+    try {
+      await api(`/api/projects/${encodeURIComponent(state.project.id)}/stages/order`, { method: 'PATCH', body: { stageIds } });
+      const projectId = state.project.id;
+      closeModal(); await refreshOpenProject(projectId, state.activeStageId);
+      showToast('Stage order updated.');
     } catch (error) { setModalError(error.message); button.disabled = false; }
   }
   if (event.target.id === 'edit-project-form') {
@@ -759,12 +898,15 @@ viewContent.addEventListener('change', async event => {
 document.querySelector('#help-button').addEventListener('click', () => showModal('A calm place for project files', 'Project Container keeps each stage separate, while making large uploads easier to recover.', '<div class="settings-info"><div class="settings-stat"><small>UPLOADS</small><strong>Resumable by 8 MiB chunks</strong></div><div class="settings-stat"><small>PREVIEWS</small><strong>Images, media, text, and PDFs</strong></div><div class="settings-stat"><small>SHARING</small><strong>Private until you invite someone</strong></div></div><div class="modal-actions"><button class="button button-primary" data-close-modal>Got it</button></div>'));
 
 async function initialize() {
-  if (new URLSearchParams(window.location.search).get('auth') === 'signup') state.authMode = 'signup';
+  const route = new URLSearchParams(window.location.search);
+  if (route.get('auth') === 'signup') state.authMode = 'signup';
+  const hasProjectRoute = route.has('projectId');
   try {
     const result = await api('/api/me');
     state.user = result.user;
     await refreshDashboard();
     showApp();
+    if (hasProjectRoute) await restoreProjectFromLocation(route);
   } catch {
     state.user = null;
     showAuth();

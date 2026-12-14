@@ -253,6 +253,14 @@ test('accounts, project boundaries, stages, resumable chunks, previews, and arch
   const newStage = await jsonRequest(baseUrl, `/api/projects/${projectId}/stages`, owner.cookie, 'POST', { name: 'Revision 2', dependsOnStageId: firstStage.id });
   assert.equal(newStage.response.status, 201, newStage.body.error);
   assert.equal(newStage.body.dependsOnStageId, firstStage.id);
+  const reorderedStages = await jsonRequest(baseUrl, `/api/projects/${projectId}/stages/order`, owner.cookie, 'PATCH', { stageIds: [newStage.body.id, firstStage.id] });
+  assert.equal(reorderedStages.response.status, 200, reorderedStages.body.error);
+  const reorderedDetail = await jsonRequest(baseUrl, `/api/projects/detail?projectId=${projectId}`, owner.cookie);
+  assert.deepEqual(reorderedDetail.body.stages.map(stage => stage.id), [newStage.body.id, firstStage.id]);
+  const invalidOrder = await jsonRequest(baseUrl, `/api/projects/${projectId}/stages/order`, owner.cookie, 'PATCH', { stageIds: [firstStage.id, firstStage.id] });
+  assert.equal(invalidOrder.response.status, 400);
+  const restoredOrder = await jsonRequest(baseUrl, `/api/projects/${projectId}/stages/order`, owner.cookie, 'PATCH', { stageIds: [firstStage.id, newStage.body.id] });
+  assert.equal(restoredOrder.response.status, 200, restoredOrder.body.error);
   const invalidStage = await jsonRequest(baseUrl, `/api/projects/${projectId}/stages`, owner.cookie, 'POST', { name: 'x', dependsOnStageId: crypto.randomUUID() });
   assert.equal(invalidStage.response.status, 400);
   const emptyStage = await jsonRequest(baseUrl, `/api/files?projectId=${projectId}&stageId=${newStage.body.id}`, owner.cookie);
@@ -268,6 +276,8 @@ test('accounts, project boundaries, stages, resumable chunks, previews, and arch
 
   const share = await jsonRequest(baseUrl, `/api/projects/${projectId}/share`, owner.cookie, 'POST', { userId: viewer.user.userId, access: 'view' });
   assert.equal(share.response.status, 200, share.body.error);
+  const viewerCannotReorderStages = await jsonRequest(baseUrl, `/api/projects/${projectId}/stages/order`, viewer.cookie, 'PATCH', { stageIds: [firstStage.id, newStage.body.id] });
+  assert.equal(viewerCannotReorderStages.response.status, 403);
   const selfShare = await jsonRequest(baseUrl, `/api/projects/${projectId}/share`, owner.cookie, 'POST', { userId: owner.user.userId, access: 'edit' });
   assert.equal(selfShare.response.status, 400);
   const viewerFiles = await jsonRequest(baseUrl, `/api/files?projectId=${projectId}&stageId=${firstStage.id}`, viewer.cookie);
