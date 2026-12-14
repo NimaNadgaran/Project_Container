@@ -23,7 +23,7 @@ function loadDotEnv(filePath) {
     process.env[match[1]] = value;
   }
 }
-loadDotEnv(path.join(root, '.env'));
+loadDotEnv(process.env.DOTENV_PATH || path.join(root, '.env'));
 
 function configuredAdmins() {
   const indexes = new Set();
@@ -512,6 +512,12 @@ async function streamFile(req, res, projectId, stageId, file, download) {
   };
   if (['text/html', 'application/xhtml+xml', 'image/svg+xml', 'application/xml', 'text/xml'].includes(mime)) headers['Content-Security-Policy'] = "default-src 'none'; sandbox";
   const range = req.headers.range;
+  if (stat.size === 0) {
+    if (range) return res.writeHead(416, { 'Content-Range': 'bytes */0' }).end();
+    headers['Content-Length'] = 0;
+    res.writeHead(200, headers);
+    return res.end();
+  }
   let start = 0;
   let end = stat.size - 1;
   if (range) {
@@ -550,8 +556,15 @@ async function handleApi(req, res, url) {
     const salt = crypto.randomBytes(16).toString('hex');
     const derived = await scrypt(password, salt, 64);
     const role = adminAccounts.length === 0 && db.prepare('SELECT COUNT(*) AS count FROM users').get().count === 0 ? 'admin' : 'user';
-    const result = db.prepare('INSERT INTO users(public_id, display_name, email, password_hash, role, created_at) VALUES(?, ?, ?, ?, ?, ?)')
-      .run(userId, name, email, `${salt}:${Buffer.from(derived).toString('hex')}`, role, Date.now());
+    let result;
+    try {
+      result = db.prepare('INSERT INTO users(public_id, display_name, email, password_hash, role, created_at) VALUES(?, ?, ?, ?, ?, ?)')
+        .run(userId, name, email, `${salt}:${Buffer.from(derived).toString('hex')}`, role, Date.now());
+    } catch (error) {
+      if (statements.userByPublicId.get(userId)) return fail(res, 409, 'That user ID is already taken.', 'USER_ID_TAKEN');
+      if (db.prepare('SELECT id FROM users WHERE email = ? COLLATE NOCASE').get(email)) return fail(res, 409, 'An account with that email already exists.', 'EMAIL_TAKEN');
+      throw error;
+    }
     const user = statements.userById.get(Number(result.lastInsertRowid));
     issueSession(res, req, user);
     return json(res, 201, { user: publicUser(user) });
@@ -769,7 +782,7 @@ async function handleApi(req, res, url) {
       }
       const usedBytes = db.prepare('SELECT COALESCE(SUM(size),0) AS total FROM files WHERE project_id = ?').get(projectId).total;
       const replacedSize = existing?.size || 0;
-      const pendingBytes = db.prepare('SELECT COALESCE(SUM(size),0) AS total FROM uploads WHERE project_id = ? AND completed = 0 AND NOT(stage_id = ? AND relative_path = ?)').get(projectId, stageId, relativePath).total;
+      const pendingBytes = db.prepare('SELECT COALESCE(SUM(size),0) AS total FROM uploads WHERE project_id = ? AND completed = 0').get(projectId).total;
       if (usedBytes - replacedSize + pendingBytes + size > projectQuota) {
         db.exec('ROLLBACK');
         return fail(res, 413, `This project is over its ${formatByteLimit(projectQuota)} storage limit.`, 'PROJECT_QUOTA');
@@ -811,6 +824,7 @@ async function handleApi(req, res, url) {
     if (upload.user_id !== user.id && access.access !== 'owner') return fail(res, 403, 'Only the uploader or project owner can resume this upload.');
     const chunkIndex = Number(chunkMatch[2]);
     if (upload.completed || chunkIndex < 0 || chunkIndex >= upload.chunk_count) return fail(res, 409, 'This upload chunk is not expected.');
+    if (activeChunkWrites.has(`${upload.id}:complete`)) { req.resume(); return fail(res, 409, 'This upload is being finalized.'); }
     const lockKey = `${upload.id}:${chunkIndex}`;
     if (activeChunkWrites.has(lockKey)) { req.resume(); return fail(res, 409, 'This chunk is already being received.'); }
     activeChunkWrites.add(lockKey);
@@ -833,11 +847,12 @@ async function handleApi(req, res, url) {
       req.resume();
       return json(res, 200, { received: true, alreadyReceived: true });
     }
-    if (existingChunk) db.prepare('DELETE FROM upload_chunks WHERE upload_id = ? AND chunk_index = ?').run(upload.id, chunkIndex);
-    const tempPath = path.join(uploadDir, `${upload.id}.part`);
-    let handle;
+    const tempPath = path.join(uploadDir, `${upload.id}-${chunkIndex}.chunk.part`);
+    const uploadPath = path.join(uploadDir, `${upload.id}.part`);
+    let tempHandle;
+    let uploadHandle;
     try {
-      handle = await fsp.open(tempPath, 'r+');
+      tempHandle = await fsp.open(tempPath, 'w');
       const hash = crypto.createHash('sha256');
       let received = 0;
       for await (const bytes of req) {
@@ -846,24 +861,42 @@ async function handleApi(req, res, url) {
         hash.update(bytes);
         let written = 0;
         while (written < bytes.length) {
-          const result = await handle.write(bytes, written, bytes.length - written, chunkIndex * upload.chunk_size + received - bytes.length + written);
+          const result = await tempHandle.write(bytes, written, bytes.length - written, received - bytes.length + written);
           written += result.bytesWritten;
         }
       }
       if (received !== expectedSize) throw Object.assign(new Error('Chunk ended before all bytes arrived.'), { status: 400 });
-      await handle.sync();
+      await tempHandle.sync();
       const actualDigest = hash.digest('hex');
       if (actualDigest !== expectedDigest) throw Object.assign(new Error('Chunk checksum did not match. Retry this chunk.'), { status: 400 });
+      await tempHandle.close();
+      tempHandle = null;
+
+      uploadHandle = await fsp.open(uploadPath, 'r+');
+      let copied = 0;
+      for await (const bytes of fs.createReadStream(tempPath)) {
+        let written = 0;
+        while (written < bytes.length) {
+          const result = await uploadHandle.write(bytes, written, bytes.length - written, chunkIndex * upload.chunk_size + copied + written);
+          written += result.bytesWritten;
+        }
+        copied += bytes.length;
+      }
+      await uploadHandle.sync();
+      await uploadHandle.close();
+      uploadHandle = null;
       db.prepare(`INSERT INTO upload_chunks(upload_id,chunk_index,size,sha256) VALUES(?,?,?,?)
         ON CONFLICT(upload_id,chunk_index) DO UPDATE SET size=excluded.size,sha256=excluded.sha256`).run(upload.id, chunkIndex, received, actualDigest);
       db.prepare('UPDATE uploads SET updated_at = ? WHERE id = ?').run(Date.now(), upload.id);
       return json(res, 200, { received: true });
     } catch (error) {
-      if (!req.destroyed && !res.headersSent) fail(res, error.status || 500, error.message || 'Could not save this chunk.');
+      if (!res.destroyed && !res.headersSent) fail(res, error.status || 500, error.message || 'Could not save this chunk.');
       else if (!res.destroyed) res.destroy();
       return;
     } finally {
-      if (handle) await handle.close().catch(() => {});
+      if (tempHandle) await tempHandle.close().catch(() => {});
+      if (uploadHandle) await uploadHandle.close().catch(() => {});
+      await fsp.rm(tempPath, { force: true }).catch(() => {});
       activeChunkWrites.delete(lockKey);
     }
   }
@@ -875,34 +908,41 @@ async function handleApi(req, res, url) {
     const access = requireProject(req, res, upload.project_id, 'edit');
     if (!access) return;
     if (upload.completed) return json(res, 200, { completed: true });
-    const count = db.prepare('SELECT COUNT(*) AS count FROM upload_chunks WHERE upload_id = ?').get(upload.id).count;
-    if (count !== upload.chunk_count) return fail(res, 409, 'Some chunks are still missing.', 'CHUNKS_MISSING');
-    const part = path.join(uploadDir, `${upload.id}.part`);
-    const stat = await fsp.stat(part).catch(() => null);
-    if (!stat || stat.size < upload.size) return fail(res, 409, 'The saved upload is incomplete.', 'UPLOAD_INCOMPLETE');
-    const target = storagePath(upload.project_id, upload.stage_id, upload.relative_path);
-    await fsp.mkdir(path.dirname(target), { recursive: true });
-    await fsp.rename(part, target);
-    const extension = path.extname(upload.relative_path).toLowerCase();
-    const mime = mimeTypes[extension] || 'application/octet-stream';
-    const now = Date.now();
-    db.exec('BEGIN IMMEDIATE');
+    const completionLock = `${upload.id}:complete`;
+    if (uploadIsWriting(upload.id) || activeChunkWrites.has(completionLock)) return fail(res, 409, 'A chunk is still being received.');
+    activeChunkWrites.add(completionLock);
     try {
-      db.prepare(`INSERT INTO files(project_id,stage_id,relative_path,size,mime_type,source_modified_at,updated_at) VALUES(?,?,?,?,?,?,?)
-        ON CONFLICT(stage_id,relative_path) DO UPDATE SET project_id=excluded.project_id,size=excluded.size,mime_type=excluded.mime_type,source_modified_at=excluded.source_modified_at,updated_at=excluded.updated_at`)
-        .run(upload.project_id, upload.stage_id, upload.relative_path, upload.size, mime, upload.source_modified_at, now);
-      db.prepare('UPDATE uploads SET completed = 1, updated_at = ? WHERE id = ?').run(now, upload.id);
-      db.prepare('UPDATE projects SET updated_at = ? WHERE id = ?').run(now, upload.project_id);
-      const olderUploads = db.prepare('SELECT id, completed FROM uploads WHERE stage_id = ? AND relative_path = ? AND id != ?').all(upload.stage_id, upload.relative_path, upload.id);
-      for (const older of olderUploads) {
-        if (older.completed || !uploadIsWriting(older.id)) {
-          db.prepare('DELETE FROM uploads WHERE id = ?').run(older.id);
-          if (!older.completed) fs.rmSync(path.join(uploadDir, `${older.id}.part`), { force: true });
+      const count = db.prepare('SELECT COUNT(*) AS count FROM upload_chunks WHERE upload_id = ?').get(upload.id).count;
+      if (count !== upload.chunk_count) return fail(res, 409, 'Some chunks are still missing.', 'CHUNKS_MISSING');
+      const part = path.join(uploadDir, `${upload.id}.part`);
+      const stat = await fsp.stat(part).catch(() => null);
+      if (!stat || stat.size < upload.size) return fail(res, 409, 'The saved upload is incomplete.', 'UPLOAD_INCOMPLETE');
+      const target = storagePath(upload.project_id, upload.stage_id, upload.relative_path);
+      await fsp.mkdir(path.dirname(target), { recursive: true });
+      await fsp.rename(part, target);
+      const extension = path.extname(upload.relative_path).toLowerCase();
+      const mime = mimeTypes[extension] || 'application/octet-stream';
+      const now = Date.now();
+      db.exec('BEGIN IMMEDIATE');
+      try {
+        db.prepare(`INSERT INTO files(project_id,stage_id,relative_path,size,mime_type,source_modified_at,updated_at) VALUES(?,?,?,?,?,?,?)
+          ON CONFLICT(stage_id,relative_path) DO UPDATE SET project_id=excluded.project_id,size=excluded.size,mime_type=excluded.mime_type,source_modified_at=excluded.source_modified_at,updated_at=excluded.updated_at`)
+          .run(upload.project_id, upload.stage_id, upload.relative_path, upload.size, mime, upload.source_modified_at, now);
+        db.prepare('UPDATE uploads SET completed = 1, updated_at = ? WHERE id = ?').run(now, upload.id);
+        db.prepare('UPDATE projects SET updated_at = ? WHERE id = ?').run(now, upload.project_id);
+        const olderUploads = db.prepare('SELECT id, completed FROM uploads WHERE stage_id = ? AND relative_path = ? AND id != ?').all(upload.stage_id, upload.relative_path, upload.id);
+        for (const older of olderUploads) {
+          if (older.completed || !uploadIsWriting(older.id)) {
+            db.prepare('DELETE FROM uploads WHERE id = ?').run(older.id);
+            if (!older.completed) fs.rmSync(path.join(uploadDir, `${older.id}.part`), { force: true });
+          }
         }
-      }
-      db.exec('COMMIT');
-    } catch (error) { db.exec('ROLLBACK'); throw error; }
-    return json(res, 200, { completed: true, path: upload.relative_path, size: upload.size });
+        db.exec('COMMIT');
+      } catch (error) { db.exec('ROLLBACK'); throw error; }
+      return json(res, 200, { completed: true, path: upload.relative_path, size: upload.size });
+    } finally {
+      activeChunkWrites.delete(completionLock);
+    }
   }
 
   if (req.method === 'GET' && pathname === '/api/file') {
@@ -923,6 +963,7 @@ async function handleApi(req, res, url) {
     const relativePath = normalizeRelativePath(url.searchParams.get('path') || '');
     const access = requireProject(req, res, projectId);
     if (!access) return;
+    if (!stageForRequest(res, projectId, stageId)) return;
     const file = statements.fileByPath.get(stageId, relativePath);
     if (!file) return fail(res, 404, 'File not found.');
     return streamFile(req, res, projectId, stageId, file, false);

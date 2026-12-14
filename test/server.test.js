@@ -16,7 +16,7 @@ async function findPort() {
 }
 
 function serverEnvironment(port, dataDir, extra = {}) {
-  const environment = { ...process.env, PORT: String(port), DATA_DIR: dataDir };
+  const environment = { ...process.env, PORT: String(port), DATA_DIR: dataDir, DOTENV_PATH: path.join(dataDir, 'test.env') };
   for (const key of Object.keys(environment)) if (/^ADMIN_\d+_(USERNAME|PASSWORD|EMAIL)$/.test(key)) delete environment[key];
   return { ...environment, ...extra };
 }
@@ -31,6 +31,27 @@ async function waitForServer(baseUrl, child) {
     await new Promise(resolve => setTimeout(resolve, 50));
   }
   throw new Error('Server did not become ready in time.');
+}
+
+async function launchTestServer(t, extra = {}) {
+  const dataDir = await fs.mkdtemp(path.join(os.tmpdir(), 'project-container-extra-'));
+  const port = await findPort();
+  const baseUrl = `http://127.0.0.1:${port}`;
+  const child = spawn(process.execPath, [path.join(__dirname, '..', 'server.js')], {
+    cwd: path.join(__dirname, '..'),
+    env: serverEnvironment(port, dataDir, extra),
+    stdio: 'ignore'
+  });
+  t.after(async () => {
+    if (child.exitCode === null) {
+      const exited = new Promise(resolve => child.once('exit', resolve));
+      child.kill('SIGTERM');
+      await exited;
+    }
+    await fs.rm(dataDir, { recursive: true, force: true });
+  });
+  await waitForServer(baseUrl, child);
+  return { baseUrl, child, dataDir };
 }
 
 function getCookie(response) {
@@ -109,8 +130,13 @@ test('accounts, project boundaries, stages, resumable chunks, previews, and arch
   const created = await jsonRequest(baseUrl, '/api/projects', owner.cookie, 'POST', { name: 'Archive project', description: 'A nested directory test' });
   assert.equal(created.response.status, 201, created.body.error);
   const projectId = created.body.projectId;
+  const invalidProjectEdit = await jsonRequest(baseUrl, `/api/projects/${projectId}`, owner.cookie, 'PATCH', { name: 'x', description: '' });
+  assert.equal(invalidProjectEdit.response.status, 400);
+  const projectEdit = await jsonRequest(baseUrl, `/api/projects/${projectId}`, owner.cookie, 'PATCH', { name: 'Archive project', description: 'Project details were updated.' });
+  assert.equal(projectEdit.response.status, 200);
   const detail = await jsonRequest(baseUrl, `/api/projects/detail?projectId=${projectId}`, owner.cookie);
   assert.equal(detail.body.stages.length, 1);
+  assert.equal(detail.body.project.description, 'Project details were updated.');
   const firstStage = detail.body.stages[0];
 
   const fileBytes = Buffer.alloc(1024 * 1024 + 321);
@@ -121,6 +147,12 @@ test('accounts, project boundaries, stages, resumable chunks, previews, and arch
   });
   assert.equal(init.response.status, 201, init.body.error);
   assert.equal(init.body.chunkSize, 1024 * 1024);
+  const initialStatus = await jsonRequest(baseUrl, `/api/uploads/${init.body.uploadId}`, owner.cookie);
+  assert.equal(initialStatus.response.status, 200);
+  assert.equal(initialStatus.body.receivedChunks.length, 0);
+  const incomplete = await jsonRequest(baseUrl, `/api/uploads/${init.body.uploadId}/complete`, owner.cookie, 'POST', {});
+  assert.equal(incomplete.response.status, 409);
+  assert.equal(incomplete.body.code, 'CHUNKS_MISSING');
   const firstChunk = fileBytes.subarray(0, init.body.chunkSize);
   const saved = await sendChunk(baseUrl, init.body.uploadId, 0, firstChunk, owner.cookie);
   assert.equal(saved.response.status, 200, saved.body.error);
@@ -129,6 +161,11 @@ test('accounts, project boundaries, stages, resumable chunks, previews, and arch
   changedChunk[0] ^= 0xff;
   const changedSaved = await sendChunk(baseUrl, init.body.uploadId, 0, changedChunk, owner.cookie);
   assert.equal(changedSaved.response.status, 200, changedSaved.body.error);
+  const rejectedReplacement = await sendChunk(baseUrl, init.body.uploadId, 0, firstChunk, owner.cookie, '0'.repeat(64));
+  assert.equal(rejectedReplacement.response.status, 400);
+  const statusAfterRejectedReplacement = await jsonRequest(baseUrl, `/api/uploads/${init.body.uploadId}`, owner.cookie);
+  assert.equal(statusAfterRejectedReplacement.body.receivedChunks.length, 1);
+  assert.equal(statusAfterRejectedReplacement.body.receivedChunks[0].sha256, crypto.createHash('sha256').update(changedChunk).digest('hex'));
   const changedResume = await jsonRequest(baseUrl, '/api/uploads/init', owner.cookie, 'POST', {
     projectId, stageId: firstStage.id, path: 'src/deep/blob.bin', size: fileBytes.length, lastModified: modifiedAt
   });
@@ -148,8 +185,25 @@ test('accounts, project boundaries, stages, resumable chunks, previews, and arch
   const complete = await jsonRequest(baseUrl, `/api/uploads/${resumed.body.uploadId}/complete`, owner.cookie, 'POST', {});
   assert.equal(complete.response.status, 200, complete.body.error);
 
+  const parallelBytes = Buffer.alloc(2 * 1024 * 1024 + 17);
+  for (let index = 0; index < parallelBytes.length; index++) parallelBytes[index] = (index * 7) % 253;
+  const parallelUpload = await jsonRequest(baseUrl, '/api/uploads/init', owner.cookie, 'POST', {
+    projectId, stageId: firstStage.id, path: 'zz-parallel/parts.bin', size: parallelBytes.length, lastModified: modifiedAt + 3
+  });
+  assert.equal(parallelUpload.response.status, 201, parallelUpload.body.error);
+  const chunkResults = await Promise.all(Array.from({ length: parallelUpload.body.chunkCount }, (_, index) => {
+    const start = index * parallelUpload.body.chunkSize;
+    const end = Math.min(parallelBytes.length, start + parallelUpload.body.chunkSize);
+    return sendChunk(baseUrl, parallelUpload.body.uploadId, index, parallelBytes.subarray(start, end), owner.cookie);
+  }));
+  assert.ok(chunkResults.every(result => result.response.status === 200), chunkResults.map(result => result.body.error).join('; '));
+  const parallelComplete = await jsonRequest(baseUrl, `/api/uploads/${parallelUpload.body.uploadId}/complete`, owner.cookie, 'POST', {});
+  assert.equal(parallelComplete.response.status, 200, parallelComplete.body.error);
+  const parallelFile = await fetch(`${baseUrl}/api/file?projectId=${projectId}&stageId=${firstStage.id}&path=zz-parallel%2Fparts.bin`, { headers: { cookie: `pc_session=${owner.cookie}` } });
+  assert.deepEqual(Buffer.from(await parallelFile.arrayBuffer()), parallelBytes);
+
   const rootFiles = await jsonRequest(baseUrl, `/api/files?projectId=${projectId}&stageId=${firstStage.id}`, owner.cookie);
-  assert.deepEqual(rootFiles.body.items.map(item => [item.name, item.type]), [['src', 'folder']]);
+  assert.deepEqual(rootFiles.body.items.map(item => [item.name, item.type]), [['src', 'folder'], ['zz-parallel', 'folder']]);
   const nestedFiles = await jsonRequest(baseUrl, `/api/files?projectId=${projectId}&stageId=${firstStage.id}&path=src%2Fdeep`, owner.cookie);
   assert.equal(nestedFiles.body.items[0].path, 'src/deep/blob.bin');
 
@@ -162,16 +216,45 @@ test('accounts, project boundaries, stages, resumable chunks, previews, and arch
   assert.equal(unicodeComplete.response.status, 200, unicodeComplete.body.error);
   const unicodeFiles = await jsonRequest(baseUrl, `/api/files?projectId=${projectId}&stageId=${firstStage.id}&path=${encodeURIComponent('資料')}`, owner.cookie);
   assert.equal(unicodeFiles.body.items[0].name, '🪴.txt');
+  const emptyUpload = await jsonRequest(baseUrl, '/api/uploads/init', owner.cookie, 'POST', { projectId, stageId: firstStage.id, path: 'zz-empty.txt', size: 0, lastModified: modifiedAt + 2 });
+  assert.equal(emptyUpload.response.status, 201, emptyUpload.body.error);
+  assert.equal(emptyUpload.body.chunkCount, 0);
+  const emptyComplete = await jsonRequest(baseUrl, `/api/uploads/${emptyUpload.body.uploadId}/complete`, owner.cookie, 'POST', {});
+  assert.equal(emptyComplete.response.status, 200, emptyComplete.body.error);
+  const emptyFile = await fetch(`${baseUrl}/api/file?projectId=${projectId}&stageId=${firstStage.id}&path=zz-empty.txt`, { headers: { cookie: `pc_session=${owner.cookie}` } });
+  assert.equal(emptyFile.status, 200);
+  assert.equal(Number(emptyFile.headers.get('content-length')), 0);
+  assert.equal((await emptyFile.arrayBuffer()).byteLength, 0);
+
+  const oversizedUpload = await jsonRequest(baseUrl, '/api/uploads/init', owner.cookie, 'POST', { projectId, stageId: firstStage.id, path: 'too-large.bin', size: 21 * 1024 * 1024 });
+  assert.equal(oversizedUpload.response.status, 413);
+  const pendingLarge = await jsonRequest(baseUrl, '/api/uploads/init', owner.cookie, 'POST', { projectId, stageId: firstStage.id, path: 'pending-large.bin', size: 11 * 1024 * 1024 });
+  assert.equal(pendingLarge.response.status, 201, pendingLarge.body.error);
+  const overQuota = await jsonRequest(baseUrl, '/api/uploads/init', owner.cookie, 'POST', { projectId, stageId: firstStage.id, path: 'pending-large.bin', size: 11 * 1024 * 1024, forceNew: true });
+  assert.equal(overQuota.response.status, 413);
+  assert.equal(overQuota.body.code, 'PROJECT_QUOTA');
+
   const fileUrl = `/api/file?projectId=${projectId}&stageId=${firstStage.id}&path=src%2Fdeep%2Fblob.bin`;
   const range = await fetch(`${baseUrl}${fileUrl}`, { headers: { cookie: `pc_session=${owner.cookie}`, range: 'bytes=17-48' } });
   assert.equal(range.status, 206);
   assert.deepEqual(Buffer.from(await range.arrayBuffer()), fileBytes.subarray(17, 49));
   const fileResponse = await fetch(`${baseUrl}${fileUrl}`, { headers: { cookie: `pc_session=${owner.cookie}` } });
   assert.deepEqual(Buffer.from(await fileResponse.arrayBuffer()), fileBytes);
+  const fileHead = await fetch(`${baseUrl}${fileUrl}`, { method: 'HEAD', headers: { cookie: `pc_session=${owner.cookie}` } });
+  assert.equal(fileHead.status, 200);
+  assert.equal(Number(fileHead.headers.get('content-length')), fileBytes.length);
+  assert.equal((await fileHead.arrayBuffer()).byteLength, 0);
+  const missingStageHead = await fetch(`${baseUrl}/api/file?projectId=${projectId}&stageId=missing-stage&path=src%2Fdeep%2Fblob.bin`, { method: 'HEAD', headers: { cookie: `pc_session=${owner.cookie}` } });
+  assert.equal(missingStageHead.status, 404);
+  const invalidRange = await fetch(`${baseUrl}${fileUrl}`, { headers: { cookie: `pc_session=${owner.cookie}`, range: `bytes=${fileBytes.length}-` } });
+  assert.equal(invalidRange.status, 416);
+  assert.equal(invalidRange.headers.get('content-range'), `bytes */${fileBytes.length}`);
 
   const newStage = await jsonRequest(baseUrl, `/api/projects/${projectId}/stages`, owner.cookie, 'POST', { name: 'Revision 2', dependsOnStageId: firstStage.id });
   assert.equal(newStage.response.status, 201, newStage.body.error);
   assert.equal(newStage.body.dependsOnStageId, firstStage.id);
+  const invalidStage = await jsonRequest(baseUrl, `/api/projects/${projectId}/stages`, owner.cookie, 'POST', { name: 'x', dependsOnStageId: crypto.randomUUID() });
+  assert.equal(invalidStage.response.status, 400);
   const emptyStage = await jsonRequest(baseUrl, `/api/files?projectId=${projectId}&stageId=${newStage.body.id}`, owner.cookie);
   assert.equal(emptyStage.body.items.length, 0);
 
@@ -185,18 +268,39 @@ test('accounts, project boundaries, stages, resumable chunks, previews, and arch
 
   const share = await jsonRequest(baseUrl, `/api/projects/${projectId}/share`, owner.cookie, 'POST', { userId: viewer.user.userId, access: 'view' });
   assert.equal(share.response.status, 200, share.body.error);
+  const selfShare = await jsonRequest(baseUrl, `/api/projects/${projectId}/share`, owner.cookie, 'POST', { userId: owner.user.userId, access: 'edit' });
+  assert.equal(selfShare.response.status, 400);
   const viewerFiles = await jsonRequest(baseUrl, `/api/files?projectId=${projectId}&stageId=${firstStage.id}`, viewer.cookie);
   assert.equal(viewerFiles.body.items[0].name, 'src');
   const viewerCannotEdit = await jsonRequest(baseUrl, `/api/projects/${projectId}/stages`, viewer.cookie, 'POST', { name: 'Not allowed' });
   assert.equal(viewerCannotEdit.response.status, 403);
+  const viewerAccessUpgrade = await jsonRequest(baseUrl, `/api/projects/${projectId}/share`, owner.cookie, 'POST', { userId: viewer.user.userId, access: 'edit' });
+  assert.equal(viewerAccessUpgrade.response.status, 200);
+  const viewerStillCannotManageSharing = await jsonRequest(baseUrl, `/api/projects/${projectId}/share`, viewer.cookie, 'POST', { userId: first.user.userId, access: 'view' });
+  assert.equal(viewerStillCannotManageSharing.response.status, 403);
+  const viewerStage = await jsonRequest(baseUrl, `/api/projects/${projectId}/stages`, viewer.cookie, 'POST', { name: 'Viewer contribution' });
+  assert.equal(viewerStage.response.status, 201, viewerStage.body.error);
   const renameId = await jsonRequest(baseUrl, '/api/me/user-id', viewer.cookie, 'PATCH', { userId: 'viewer-renamed' });
   assert.equal(renameId.response.status, 200);
+  const conflictingRename = await jsonRequest(baseUrl, '/api/me/user-id', viewer.cookie, 'PATCH', { userId: owner.user.userId });
+  assert.equal(conflictingRename.response.status, 409);
+  const nonAdminAssignment = await jsonRequest(baseUrl, '/api/admin/assignments', owner.cookie, 'POST', { projectId, userId: viewer.user.userId, access: 'view' });
+  assert.equal(nonAdminAssignment.response.status, 403);
   const assignAdmin = await jsonRequest(baseUrl, '/api/admin/assignments', first.cookie, 'POST', { projectId, userId: first.user.userId, access: 'view' });
   assert.equal(assignAdmin.response.status, 200, assignAdmin.body.error);
   const assignedFiles = await jsonRequest(baseUrl, `/api/files?projectId=${projectId}&stageId=${firstStage.id}`, first.cookie);
   assert.equal(assignedFiles.response.status, 200);
   const ownerView = await jsonRequest(baseUrl, `/api/projects/detail?projectId=${projectId}`, owner.cookie);
   assert.ok(ownerView.body.members.some(member => member.userId === 'viewer-renamed'));
+  assert.ok(ownerView.body.members.some(member => member.userId === 'viewer-renamed' && member.access === 'edit'));
+  const removeViewer = await fetch(`${baseUrl}/api/projects/${projectId}/share/viewer-renamed`, { method: 'DELETE', headers: { cookie: `pc_session=${owner.cookie}` } });
+  assert.equal(removeViewer.status, 200);
+  const removedViewer = await jsonRequest(baseUrl, `/api/projects/detail?projectId=${projectId}`, viewer.cookie);
+  assert.equal(removedViewer.response.status, 403);
+  const removeAssignment = await jsonRequest(baseUrl, '/api/admin/assignments', first.cookie, 'DELETE', { projectId, userId: first.user.userId });
+  assert.equal(removeAssignment.response.status, 200);
+  const removedAssignment = await jsonRequest(baseUrl, `/api/files?projectId=${projectId}&stageId=${firstStage.id}`, first.cookie);
+  assert.equal(removedAssignment.response.status, 403);
 
   const archive = await fetch(`${baseUrl}/api/archive?projectId=${projectId}&stageId=${firstStage.id}`, { headers: { cookie: `pc_session=${owner.cookie}` } });
   assert.equal(archive.status, 200);
@@ -274,4 +378,87 @@ test('multiple configured administrators are provisioned and can sign in by user
 
   const regularUser = await signUp(baseUrl, { name: 'New Member', userId: 'new-member', email: 'member@example.test', password: 'member-long-password' });
   assert.equal(regularUser.user.role, 'user');
+});
+
+test('signup validation and concurrent account creation return stable results', { timeout: 30000 }, async t => {
+  const { baseUrl } = await launchTestServer(t);
+
+  const unauthenticated = await jsonRequest(baseUrl, '/api/me');
+  assert.equal(unauthenticated.response.status, 401);
+  assert.equal(unauthenticated.body.code, 'UNAUTHENTICATED');
+
+  const malformed = await fetch(`${baseUrl}/api/auth/signup`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: '{'
+  });
+  assert.equal(malformed.status, 400);
+  assert.equal((await malformed.json()).error, 'Request body must be valid JSON.');
+
+  const invalidSignup = await jsonRequest(baseUrl, '/api/auth/signup', null, 'POST', {
+    name: 'A', userId: 'bad id', email: 'not-an-email', password: 'short'
+  });
+  assert.equal(invalidSignup.response.status, 400);
+
+  const registrations = await Promise.all(Array.from({ length: 6 }, (_, index) => fetch(`${baseUrl}/api/auth/signup`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: `Concurrent User ${index}`, userId: `concurrent-${index}`, email: `concurrent-${index}@example.test`, password: 'concurrent-test-password' })
+  }).then(async response => ({ response, body: await response.json() }))));
+  assert.ok(registrations.every(result => result.response.status === 201), registrations.map(result => result.body.error).join('; '));
+  assert.equal(registrations.filter(result => result.body.user.role === 'admin').length, 1, 'only the first account should receive initial administrator access');
+  const administrator = registrations.find(result => result.body.user.role === 'admin');
+  const administratorCookie = getCookie(administrator.response);
+
+  const duplicateIdentity = { name: 'Duplicate Account', userId: 'duplicate-user', email: 'duplicate@example.test', password: 'duplicate-test-password' };
+  const duplicateResults = await Promise.all(Array.from({ length: 10 }, () => fetch(`${baseUrl}/api/auth/signup`, {
+    method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(duplicateIdentity)
+  }).then(async response => ({ status: response.status, body: await response.json() }))));
+  assert.equal(duplicateResults.filter(result => result.status === 201).length, 1);
+  assert.equal(duplicateResults.filter(result => result.status === 409 && result.body.code === 'USER_ID_TAKEN').length, 9);
+
+  const duplicateEmail = await Promise.all(Array.from({ length: 6 }, (_, index) => fetch(`${baseUrl}/api/auth/signup`, {
+    method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ name: `Email Collision ${index}`, userId: `email-collision-${index}`, email: 'same@example.test', password: 'collision-test-password' })
+  }).then(async response => ({ status: response.status, body: await response.json() }))));
+  assert.equal(duplicateEmail.filter(result => result.status === 201).length, 1);
+  assert.equal(duplicateEmail.filter(result => result.status === 409 && result.body.code === 'EMAIL_TAKEN').length, 5);
+
+  const wrongPassword = await jsonRequest(baseUrl, '/api/auth/login', null, 'POST', { email: 'concurrent-0@example.test', password: 'incorrect-password' });
+  assert.equal(wrongPassword.response.status, 401);
+  const me = await jsonRequest(baseUrl, '/api/me', administratorCookie);
+  assert.equal(me.response.status, 200);
+  assert.equal(me.body.user.role, 'admin');
+  const logout = await jsonRequest(baseUrl, '/api/auth/logout', administratorCookie, 'POST', {});
+  assert.equal(logout.response.status, 200);
+  const afterLogout = await jsonRequest(baseUrl, '/api/me', administratorCookie);
+  assert.equal(afterLogout.response.status, 401);
+});
+
+test('server handles 1000 simultaneous authenticated and static requests with 100 projects', { timeout: 30000 }, async t => {
+  const { baseUrl } = await launchTestServer(t);
+  const account = await signUp(baseUrl, { name: 'Load Test Owner', userId: 'load-owner', email: 'load-owner@example.test', password: 'load-test-owner-password' });
+
+  const projects = await Promise.all(Array.from({ length: 100 }, (_, index) => jsonRequest(baseUrl, '/api/projects', account.cookie, 'POST', {
+    name: `Load project ${String(index).padStart(2, '0')}`, description: 'Project for concurrent request testing'
+  })));
+  assert.ok(projects.every(result => result.response.status === 201), projects.map(result => result.body.error).join('; '));
+  const projectId = projects[0].body.projectId;
+
+  const routes = [
+    ...Array.from({ length: 300 }, () => '/api/dashboard'),
+    ...Array.from({ length: 200 }, () => '/api/projects'),
+    ...Array.from({ length: 200 }, () => '/api/me'),
+    ...Array.from({ length: 150 }, () => `/api/projects/detail?projectId=${projectId}`),
+    ...Array.from({ length: 150 }, () => '/workspace.html?auth=login')
+  ];
+  const startedAt = performance.now();
+  const responses = await Promise.all(routes.map(async route => {
+    const response = await fetch(`${baseUrl}${route}`, { headers: { cookie: `pc_session=${account.cookie}` } });
+    const body = await response.text();
+    return { route, status: response.status, body };
+  }));
+  const elapsedMs = performance.now() - startedAt;
+  const failures = responses.filter(response => response.status !== 200);
+  assert.equal(failures.length, 0, `${failures.length} of ${responses.length} requests failed after ${elapsedMs.toFixed(0)} ms: ${failures.slice(0, 3).map(item => `${item.route} (${item.status})`).join(', ')}`);
+  for (const result of responses.filter(response => response.route.startsWith('/api/'))) assert.doesNotThrow(() => JSON.parse(result.body), `${result.route} should return JSON`);
+  assert.equal(responses.length, 1000);
+  assert.ok(elapsedMs < 30000, `1000 requests took ${elapsedMs.toFixed(0)} ms`);
 });
